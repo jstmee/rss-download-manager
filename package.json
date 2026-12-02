@@ -26,7 +26,8 @@
   "type": "commonjs",
   "dependencies": {
     "cheerio": "^1.2.0",
-    "fast-xml-parser": "^5.12.1"
+    "fast-xml-parser": "^5.12.1",
+    "playwright": "^1.65.2"
   },
   "private": true,
   "engines": {

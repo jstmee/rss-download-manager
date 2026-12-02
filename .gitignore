@@ -55,3 +55,14 @@ coverage/
 
 # Generated application releases
 /releases/
+
+# Browser authentication
+.auth/
+
+# Download testing
+test-downloads/
+
+# Credentials
+.env
+.env.*
+!.env.example
