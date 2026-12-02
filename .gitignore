@@ -1,0 +1,57 @@
+
+# Installed dependencies
+node_modules/
+
+# Personal configuration
+/config.json
+
+# Persistent application data
+/posts.json
+/posts.json.tmp
+
+# Downloaded files
+/downloads/
+
+# Application logs
+/logs/
+*.log
+
+# Application lock
+/app.lock
+
+# Local backups
+/backups/
+*.before-*
+
+# Temporary test directories
+/.*-test-*/
+
+# Temporary development scripts
+/test-cli.js
+/test-queue.js
+/output.txt
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Windows system files
+Thumbs.db
+Desktop.ini
+
+# Editor settings
+.vscode/
+.idea/
+
+# Test coverage
+coverage/
+
+# Temporary restoration files
+/posts.json.restore.tmp
+
+# Backup test directories
+/.backup-test-*/
+
+# Generated application releases
+/releases/

@@ -1,0 +1,35 @@
+{
+  "name": "rss-download-manager",
+  "version": "1.0.0",
+  "description": "RSS monitoring and manual download management system",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
+    "check": "node check-config.js",
+    "manage": "node manage.js help",
+    "stats": "node manage.js stats",
+    "pending": "node manage.js list pending",
+    "completed": "node manage.js list completed",
+    "ignored": "node manage.js list ignored",
+    "test:integration": "node --test --test-concurrency=1 tests/integration.test.js",
+    "test:storage": "node --test --test-concurrency=1 tests/storage.test.js tests/storage-retry.test.js",
+    "test:config": "node --test tests/config-validation.test.js",
+    "backup": "node backup.js create",
+    "backup:list": "node backup.js list",
+    "backup:verify": "node backup.js verify",
+    "restore": "node backup.js restore",
+    "test:backup": "node --test --test-concurrency=1 tests/backup.test.js",
+    "release": "node release.js"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "cheerio": "^1.2.0",
+    "fast-xml-parser": "^5.12.1"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=26.0.0"
+  }
+}

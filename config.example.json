@@ -1,0 +1,36 @@
+
+{
+    "rssFeeds": [
+        "https://example.com/feed1.xml",
+        "https://example.com/feed2.xml"
+    ],
+    "preferredHost": "cloudfam",
+    "supportedHosts": {
+        "cloudfam": [
+            "cloudfam.io"
+        ],
+        "upfiles": [
+            "upfiles.com"
+        ],
+        "krakenfiles": [
+            "krakenfiles.com"
+        ],
+        "torupload": [
+            "d.torupload.com"
+        ],
+        "thedatingguide": [
+            "thedatingguide.site"
+        ],
+        "myupload": [
+            "myupload.us"
+        ],
+        "flash-files": [
+            "flash-files.com"
+        ]
+    },
+    "checkIntervalMinutes": 5,
+    "downloadDirectory": "./downloads",
+    "processingOrder": "oldest",
+    "emptyQueueBehavior": "wait",
+    "skippedPostsBehavior": "skip-session"
+}
