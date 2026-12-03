@@ -163,7 +163,7 @@ function displayStats() {
 
     console.log("\nCompletion Methods:");
 
-    console.log("Manual:", stats.completionMethods.manual);
+    console.log("Automatic:", stats.completionMethods.automatic);
 
     console.log("Previous:", stats.completionMethods.previous);
 

@@ -34,7 +34,11 @@ function markPostCompleted(uniqueId, method) {
   return true;
 }
 
-function safelyCompleteDownload(uniqueId, initialInspection) {
+function safelyCompleteDownload(
+    uniqueId,
+    initialInspection,
+    method = "manual"
+) {
   const posts = loadPosts();
 
   const post = posts.find((item) => item.uniqueId === uniqueId);
@@ -95,7 +99,7 @@ function safelyCompleteDownload(uniqueId, initialInspection) {
 
   post.completedAt = new Date().toISOString();
 
-  post.completionMethod = "manual";
+  post.completionMethod = method;
 
   post.ignoredAt = null;
 

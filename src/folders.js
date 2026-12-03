@@ -400,14 +400,23 @@ function inspectDownloadFolder(post) {
 
           continue;
         }
-
+        if (
+          directory === folderPath &&
+          entry.name.toLowerCase() === ".download-manifest.json"
+        ) {
+          continue;
+        }
         result.totalFiles++;
 
         result.totalBytes += info.size;
 
         const extension = path.extname(entry.name).toLowerCase();
 
-        if (info.size === 0 || incompleteExtensions.has(extension)) {
+        if (
+          info.size === 0 ||
+          incompleteExtensions.has(extension) ||
+          entry.name.toLowerCase().endsWith(".part.json")
+        ) {
           result.incompleteFiles.push(relativePath);
         } else {
           result.completedFiles.push(relativePath);
