@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
+    "test": "node --test tests/*.test.js",
     "check": "node check-config.js",
     "manage": "node manage.js help",
     "stats": "node manage.js stats",
@@ -20,14 +20,17 @@
     "backup:verify": "node backup.js verify",
     "restore": "node backup.js restore",
     "test:backup": "node --test --test-concurrency=1 tests/backup.test.js",
-    "release": "node release.js"
+    "release": "node release.js",
+    "download": "node scripts/download-cloudfam.js"
   },
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
     "cheerio": "^1.2.0",
     "fast-xml-parser": "^5.12.1",
-    "playwright": "^1.65.2"
+    "p-retry": "9.0.0",
+    "playwright": "^1.65.2",
+    "undici": "8.14.0"
   },
   "private": true,
   "engines": {
