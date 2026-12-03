@@ -70,6 +70,6 @@ test-downloads/
 test-results.txt
 regression-results.txt
 
-post*.json
+posts*.json
 posts0.json
 posts1.json
