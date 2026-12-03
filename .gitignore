@@ -18,6 +18,7 @@ node_modules/
 
 # Application lock
 /app.lock
+app.lock
 
 # Local backups
 /backups/
