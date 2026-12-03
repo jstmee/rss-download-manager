@@ -66,3 +66,6 @@ test-downloads/
 .env
 .env.*
 !.env.example
+
+test-results.txt
+regression-results.txt

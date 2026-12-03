@@ -1,6 +1,8 @@
 
 const config = require("./config.json");
 
+
+
 const {
     assertValidConfig
 } = require("./src/configValidator.js");
@@ -13,6 +15,10 @@ const {
 const {
     initializeStorage
 } = require("./src/storage.js");
+
+const {
+    recoverInterruptedDownloads
+} = require("./src/downloadStatus.js");
 
 const {
     initializeLogger
@@ -42,6 +48,16 @@ async function main() {
     initializeStorage();
 
     initializeLogger();
+
+    const recoveredCount =
+        recoverInterruptedDownloads();
+
+    if (recoveredCount > 0) {
+        console.log(
+            "Interrupted downloads recovered:",
+            recoveredCount
+        );
+    }
 
     console.log(
         "===================================="

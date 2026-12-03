@@ -5,6 +5,17 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { loadPosts, savePosts } = require("./storage.js");
 
 const {
+  getCloudfamLinks,
+  getDownloadStatus,
+  updateDownloadStatus,
+  isAutomaticEligible,
+} = require("./downloadStatus.js");
+
+const { loadManifest } = require("./downloader/downloadManifest.js");
+
+const fs = require("node:fs/promises");
+
+const {
   assignFolderName,
   createDownloadFolder,
   inspectDownloadFolder,
@@ -19,8 +30,6 @@ const {
 const { askCommand } = require("./cli.js");
 
 const { handleCommand, safelyCompleteDownload } = require("./commands.js");
-
-const { getPostAllLinks, classifyLinks } = require("./links.js");
 
 const EMPTY_QUEUE_WAIT_MS = 5000;
 
@@ -107,35 +116,62 @@ function preparePost(uniqueId) {
 }
 
 async function tryAutomaticDownload(post) {
-  if (config.downloadMode !== "auto" || config.preferredHost !== "cloudfam") {
-    return false;
-  }
-
-  const links = classifyLinks(getPostAllLinks(post)).supported.cloudfam ?? [];
+  const links = getCloudfamLinks(post);
 
   if (links.length === 0) {
+    updateDownloadStatus(post.uniqueId, {
+      status: "no_preferred_host",
+      totalFiles: 0,
+      completedFiles: 0,
+      failedFiles: 0,
+      lastError: null,
+      retryRequired: false,
+      attemptedLinks: [],
+    });
+
     console.log("\nNo Cloudfam links. Deferred for manual processing.");
+
     return false;
   }
 
   downloadController = new AbortController();
+
+  let directory = null;
+
+  let completedFiles = 0;
 
   try {
     const {
       downloadMultipart,
     } = require("./downloader/multipartDownloader.js");
 
-    console.log("\nStarting automatic download...");
+    directory = createDownloadFolder(post);
 
-    const directory = createDownloadFolder(post);
+    updateDownloadStatus(post.uniqueId, {
+      status: "downloading",
+      totalFiles: links.length,
+      failedFiles: 0,
+      lastError: null,
+      retryRequired: false,
+      attemptedLinks: links,
+      lastAttemptAt: new Date().toISOString(),
+    });
+
+    console.log("\nStarting automatic download...");
 
     const result = await downloadMultipart(links, directory, {
       signal: downloadController.signal,
-    });
 
-    if (!isRunning) {
-      return false;
-    }
+      onProgress(progress) {
+        completedFiles = progress.completedFiles;
+
+        updateDownloadStatus(post.uniqueId, {
+          status: "downloading",
+          totalFiles: progress.totalFiles,
+          completedFiles,
+        });
+      },
+    });
 
     const latestPost = loadPosts().find(
       (item) => item.uniqueId === post.uniqueId,
@@ -145,27 +181,37 @@ async function tryAutomaticDownload(post) {
       return true;
     }
 
-    const latestLinks =
-      classifyLinks(getPostAllLinks(latestPost)).supported.cloudfam ?? [];
+    const latestLinks = getCloudfamLinks(latestPost);
 
-    const downloadedLinks = new Set(
-      result.files.map((file) => new URL(file.sourceUrl).href),
-    );
+    const downloadedLinks = new Set(result.files.map((file) => file.sourceUrl));
 
     if (
       latestPost.folderName !== post.folderName ||
       latestLinks.some((link) => !downloadedLinks.has(new URL(link).href))
     ) {
-      console.log("\nPost changed during downloading.");
+      updateDownloadStatus(post.uniqueId, {
+        status: "partial",
+        completedFiles,
+        retryRequired: true,
+        lastError: "POST_CHANGED",
+      });
+
       return false;
     }
 
     const inspection = inspectDownloadFolder(latestPost);
 
     if (!inspection.ready) {
-      console.log("\nDownload folder verification failed.");
-      return false;
+      throw new Error("FOLDER_VERIFICATION_FAILED");
     }
+
+    updateDownloadStatus(post.uniqueId, {
+      status: "downloading",
+      completedFiles: links.length,
+      failedFiles: 0,
+      lastError: null,
+      retryRequired: false,
+    });
 
     const completion = safelyCompleteDownload(
       post.uniqueId,
@@ -175,22 +221,59 @@ async function tryAutomaticDownload(post) {
 
     if (completion.action === "completed") {
       console.log("\nPost automatically completed.");
+
       return true;
     }
 
-    return completion.action === "not-pending";
+    if (completion.action === "not-pending") {
+      return true;
+    }
+
+    throw new Error("POST_COMPLETION_FAILED");
   } catch (error) {
-    if (downloadController.signal.aborted) {
-      return false;
+    let hasPartialFile = false;
+
+    if (directory) {
+      try {
+        const manifest = await loadManifest(directory);
+
+        const expectedLinks = new Set(links.map((link) => new URL(link).href));
+
+        completedFiles = manifest.files.filter((file) =>
+          expectedLinks.has(file.sourceUrl),
+        ).length;
+
+        const entries = await fs.readdir(directory, { withFileTypes: true });
+
+        hasPartialFile = entries.some(
+          (entry) => entry.isFile() && entry.name.endsWith(".part"),
+        );
+      } catch {
+        console.log("Unable to reconcile download progress.");
+      }
     }
 
-    if (error.name === "TimeoutError") {
-      console.log("\nCloudfam did not initiate the download in time.");
-    } else {
-      console.log("\nAutomatic download failed:", error.code ?? error.name);
-    }
+    const cancelled = downloadController.signal.aborted;
 
-    console.log("Switching to manual mode.");
+    const errorCode = cancelled
+      ? "DOWNLOAD_CANCELLED"
+      : error.name === "TimeoutError"
+        ? "DOWNLOAD_TIMEOUT"
+        : (error.code ?? "DOWNLOAD_FAILED");
+
+    updateDownloadStatus(post.uniqueId, {
+      status: completedFiles > 0 || hasPartialFile ? "partial" : "failed",
+
+      completedFiles,
+
+      failedFiles: cancelled || completedFiles === links.length ? 0 : 1,
+
+      lastError: errorCode,
+
+      retryRequired: true,
+    });
+
+    console.log("\nAutomatic download stopped:", errorCode);
 
     return false;
   } finally {
@@ -286,7 +369,15 @@ async function startQueue(rl) {
     while (isRunning) {
       const posts = loadPosts();
 
-      const nextPost = getNextPost(posts, skippedPosts);
+      const eligiblePosts =
+        config.downloadMode === "auto"
+          ? posts.filter(isAutomaticEligible)
+          : posts;
+
+      const nextPost = getNextPost(
+        eligiblePosts,
+        config.downloadMode === "auto" ? new Set() : skippedPosts,
+      );
 
       if (!nextPost) {
         if (!waitingMessageShown) {
@@ -328,16 +419,10 @@ async function startQueue(rl) {
 
       console.log("Skipped This Session:", skippedPosts.size);
       if (config.downloadMode === "auto") {
-        const automaticallyCompleted = await tryAutomaticDownload(post);
+        await tryAutomaticDownload(post);
 
         if (!isRunning) {
           break;
-        }
-
-        if (!automaticallyCompleted) {
-          skippedPosts.add(post.uniqueId);
-
-          console.log("\nDeferred for manual processing later.");
         }
 
         continue;

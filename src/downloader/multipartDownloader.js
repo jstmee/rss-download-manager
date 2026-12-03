@@ -1,230 +1,158 @@
-
 const fs = require("node:fs/promises");
 const path = require("node:path");
 
-const {
-    validateSourceUrl
-} = require("./cloudfam");
+const { validateSourceUrl } = require("./cloudfam");
+
+const { downloadCloudfam } = require("./cloudfamDownloader");
 
 const {
-    downloadCloudfam
-} = require("./cloudfamDownloader");
-
-const {
-    loadManifest,
-    saveManifest,
-    findCompletedFile,
-    recordCompletedFile
+  loadManifest,
+  saveManifest,
+  findCompletedFile,
+  recordCompletedFile,
 } = require("./downloadManifest");
 
-const {
-    withDownloadLock
-} = require("./downloadLock");
+const { withDownloadLock } = require("./downloadLock");
 
-const {
-    DownloadError
-} = require("./downloadErrors");
-
+const { DownloadError } = require("./downloadErrors");
 
 function normalizeLinks(links) {
+  if (!Array.isArray(links) || links.length === 0) {
+    throw new Error("At least one download link is required.");
+  }
 
-    if (!Array.isArray(links) || links.length === 0) {
+  const normalizedLinks = links.map(validateSourceUrl);
 
-        throw new Error(
-            "At least one download link is required."
-        );
-    }
-
-    const normalizedLinks = links.map(
-        validateSourceUrl
-    );
-
-    return [...new Set(normalizedLinks)];
+  return [...new Set(normalizedLinks)];
 }
 
+async function verifyCompletedFile(directory, record) {
+  const filePath = path.resolve(directory, record.fileName);
 
-async function verifyCompletedFile(
+  let stats;
+
+  try {
+    stats = await fs.lstat(filePath);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return false;
+    }
+
+    throw error;
+  }
+
+  return stats.isFile() && stats.size === record.size;
+}
+
+async function downloadMultipart(links, downloadDirectory, options = {}) {
+  const { signal, retries = 5, maxUrlRenewals = 2, onProgress } = options;
+
+  const sourceUrls = normalizeLinks(links);
+
+  const directory = path.resolve(downloadDirectory);
+
+  return withDownloadLock(
     directory,
-    record
-) {
 
-    const filePath = path.resolve(
-        directory,
-        record.fileName
-    );
+    async (operationSignal) => {
+      let manifest = await loadManifest(directory);
 
-    let stats;
+      const results = [];
 
-    try {
+      let downloadedCount = 0;
+      let skippedCount = 0;
 
-        stats = await fs.lstat(filePath);
+      for (let index = 0; index < sourceUrls.length; index++) {
+        operationSignal.throwIfAborted();
 
-    } catch (error) {
+        const sourceUrl = sourceUrls[index];
 
-        if (error.code === "ENOENT") {
-            return false;
-        }
+        console.log(`\n--- FILE ${index + 1}/${sourceUrls.length} ---`);
 
-        throw error;
-    }
+        const existing = findCompletedFile(manifest, sourceUrl);
 
-    return (
-        stats.isFile() &&
-        stats.size === record.size
-    );
-}
+        if (existing) {
+          const valid = await verifyCompletedFile(directory, existing);
 
-
-async function downloadMultipart(
-    links,
-    downloadDirectory,
-    options = {}
-) {
-
-    const {
-        signal,
-        retries = 5,
-        maxUrlRenewals = 2
-    } = options;
-
-    const sourceUrls = normalizeLinks(links);
-
-    const directory = path.resolve(
-        downloadDirectory
-    );
-
-    return withDownloadLock(
-
-        directory,
-
-        async operationSignal => {
-
-            let manifest = await loadManifest(
-                directory
+          if (!valid) {
+            throw new DownloadError(
+              "Previously completed file is missing or invalid.",
+              {
+                code: "COMPLETED_FILE_INVALID",
+              },
             );
+          }
 
-            const results = [];
+          console.log("Already downloaded:", existing.fileName);
 
-            let downloadedCount = 0;
-            let skippedCount = 0;
+          results.push({
+            ...existing,
+            filePath: path.join(directory, existing.fileName),
+            skipped: true,
+          });
 
-            for (
-                let index = 0;
-                index < sourceUrls.length;
-                index++
-            ) {
+          skippedCount++;
 
-                operationSignal.throwIfAborted();
+          await onProgress?.({
+            totalFiles: sourceUrls.length,
+            completedFiles: downloadedCount + skippedCount,
+          });
 
-                const sourceUrl = sourceUrls[index];
-
-                console.log(
-                    `\n--- FILE ${index + 1}/${sourceUrls.length} ---`
-                );
-
-                const existing = findCompletedFile(
-                    manifest,
-                    sourceUrl
-                );
-
-                if (existing) {
-
-                    const valid = await verifyCompletedFile(
-                        directory,
-                        existing
-                    );
-
-                    if (!valid) {
-
-                        throw new DownloadError(
-                            "Previously completed file is missing or invalid.",
-                            {
-                                code: "COMPLETED_FILE_INVALID"
-                            }
-                        );
-                    }
-
-                    console.log(
-                        "Already downloaded:",
-                        existing.fileName
-                    );
-
-                    results.push({
-                        ...existing,
-                        filePath: path.join(
-                            directory,
-                            existing.fileName
-                        ),
-                        skipped: true
-                    });
-
-                    skippedCount++;
-
-                    continue;
-                }
-
-                const result = await downloadCloudfam(
-
-                    sourceUrl,
-
-                    directory,
-
-                    {
-                        signal: operationSignal,
-                        retries,
-                        maxUrlRenewals
-                    }
-                );
-
-                manifest = recordCompletedFile(
-                    manifest,
-                    sourceUrl,
-                    result
-                );
-
-                await saveManifest(
-                    directory,
-                    manifest
-                );
-
-                downloadedCount++;
-
-                results.push({
-                    ...result,
-                    sourceUrl,
-                    skipped: false
-                });
-
-                console.log(
-                    "Completion record saved."
-                );
-            }
-
-            operationSignal.throwIfAborted();
-
-            return {
-                status: "completed",
-                directory,
-                totalFiles: sourceUrls.length,
-                downloadedCount,
-                skippedCount,
-                totalBytes: results.reduce(
-                    (total, file) => total + file.size,
-                    0
-                ),
-                files: results
-            };
-        },
-
-        {
-            signal
+          continue;
         }
-    );
-}
 
+        const result = await downloadCloudfam(
+          sourceUrl,
+
+          directory,
+
+          {
+            signal: operationSignal,
+            retries,
+            maxUrlRenewals,
+          },
+        );
+
+        manifest = recordCompletedFile(manifest, sourceUrl, result);
+
+        await saveManifest(directory, manifest);
+
+        downloadedCount++;
+
+        results.push({
+          ...result,
+          sourceUrl,
+          skipped: false,
+        });
+
+        console.log("Completion record saved.");
+        await onProgress?.({
+          totalFiles: sourceUrls.length,
+          completedFiles: downloadedCount + skippedCount,
+        });
+      }
+
+      operationSignal.throwIfAborted();
+
+      return {
+        status: "completed",
+        directory,
+        totalFiles: sourceUrls.length,
+        downloadedCount,
+        skippedCount,
+        totalBytes: results.reduce((total, file) => total + file.size, 0),
+        files: results,
+      };
+    },
+
+    {
+      signal,
+    },
+  );
+}
 
 module.exports = {
-    normalizeLinks,
-    verifyCompletedFile,
-    downloadMultipart
+  normalizeLinks,
+  verifyCompletedFile,
+  downloadMultipart,
 };

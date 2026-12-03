@@ -5,7 +5,7 @@
         "https://example.com/feed2.xml"
     ],
     "preferredHost": "cloudfam",
-    "downloadMode": "auto",
+    "downloadMode": "manual",
     "supportedHosts": {
         "cloudfam": [
             "cloudfam.io"
