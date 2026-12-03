@@ -1,134 +1,102 @@
-
 const path = require("node:path");
 const fs = require("node:fs/promises");
 
-const {
-    launchBrowser
-} = require("../src/downloader/browser");
+const { launchBrowser } = require("../src/downloader/browser");
 
-const {
-    downloadFile
-} = require("../src/downloader/httpDownloader");
+const { downloadFile } = require("../src/downloader/httpDownloader");
 
 async function main() {
-    const url = process.argv[2];
+  const url = process.argv[2];
 
-    if (!url) {
-        throw new Error(
-            "Please provide a Cloudfam URL."
-        );
-    }
+  if (!url) {
+    throw new Error("Please provide a Cloudfam URL.");
+  }
 
-    const parsedUrl = new URL(url);
+  const parsedUrl = new URL(url);
 
-    if (
-        parsedUrl.protocol !== "https:" ||
-        parsedUrl.hostname !== "cloudfam.io"
-    ) {
-        throw new Error("Invalid Cloudfam URL.");
-    }
+  if (parsedUrl.protocol !== "https:" || parsedUrl.hostname !== "cloudfam.io") {
+    throw new Error("Invalid Cloudfam URL.");
+  }
 
-    const context = await launchBrowser(true);
+  const context = await launchBrowser(true);
 
-    let directUrl;
-    let fileName;
+  let directUrl;
+  let fileName;
 
-    try {
-        const page = context.pages()[0]
-            || await context.newPage();
+  try {
+    const page = context.pages()[0] || (await context.newPage());
 
-        console.log(
-            "Obtaining authorized download URL..."
-        );
+    console.log("Obtaining authorized download URL...");
 
-        const downloadPromise = page.waitForEvent(
-            "download",
-            { timeout: 60000 }
-        );
+    const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
 
-        const navigationPromise = page.goto(url, {
-            waitUntil: "domcontentloaded"
-        }).catch(error => {
-            const message = error.message;
-
-            if (
-                !message.includes("ERR_ABORTED") &&
-                !message.includes("Download is starting")
-            ) {
-                throw error;
-            }
-        });
-
-        const [download] = await Promise.all([
-            downloadPromise,
-            navigationPromise
-        ]);
-
-        directUrl = download.url();
-
-        fileName = path.basename(
-            download.suggestedFilename()
-        );
+    const navigationPromise = page
+      .goto(url, {
+        waitUntil: "domcontentloaded",
+      })
+      .catch((error) => {
+        const message = error.message;
 
         if (
-            !fileName ||
-            fileName === "." ||
-            fileName === ".." ||
-            /[<>:"/\\|?*\x00-\x1F]/.test(fileName) ||
-            /[. ]$/.test(fileName) ||
-            /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(fileName)
+          !message.includes("ERR_ABORTED") &&
+          !message.includes("Download is starting")
         ) {
-            throw new Error("Unsafe filename.");
+          throw error;
         }
+      });
 
-        await download.cancel();
+    const [download] = await Promise.all([downloadPromise, navigationPromise]);
 
-    } finally {
-        await context.close();
+    directUrl = download.url();
+
+    fileName = path.basename(download.suggestedFilename());
+
+    if (
+      !fileName ||
+      fileName === "." ||
+      fileName === ".." ||
+      /[<>:"/\\|?*\x00-\x1F]/.test(fileName) ||
+      /[. ]$/.test(fileName) ||
+      /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(fileName)
+    ) {
+      throw new Error("Unsafe filename.");
     }
 
-    console.log("Browser closed.");
+    await download.cancel();
+  } finally {
+    await context.close();
+  }
 
-    const downloadDir = path.resolve(
-        __dirname,
-        "../test-downloads"
-    );
+  console.log("Browser closed.");
 
-    await fs.mkdir(downloadDir, {
-        recursive: true
-    });
+  const downloadDir = path.resolve(__dirname, "../test-downloads");
 
-    const runDir = await fs.mkdtemp(
-        path.join(downloadDir, "native-")
-    );
+  await fs.mkdir(downloadDir, {
+    recursive: true,
+  });
 
-    const destination = path.join(
-        runDir,
-        fileName
-    );
+  const runDir = await fs.mkdtemp(path.join(downloadDir, "native-"));
 
-    const result = await downloadFile(
-        directUrl,
-        destination
-    );
+  const destination = path.join(runDir, fileName);
 
-    console.log("\n--- Download Result ---");
+  const result = await downloadFile(directUrl, destination, {
+    sourceUrl: parsedUrl.href,
+  });
 
-    console.log("Filename:", result.fileName);
-    console.log("Path:", result.filePath);
-    console.log("Size:", result.size, "bytes");
-    console.log("ETag:", result.etag);
+  console.log("\n--- Download Result ---");
+
+  console.log("Filename:", result.fileName);
+  console.log("Path:", result.filePath);
+  console.log("Size:", result.size, "bytes");
+  console.log("ETag:", result.etag);
 }
 
-main().catch(error => {
-    console.error(
-        "Download error type:",
-        error.name
-    );
+main().catch((error) => {
+  console.error("Download error type:", error.name);
 
-    if (error.code) {
-        console.error("Error code:", error.code);
-    }
+  if (error.code) {
+    console.error("Error code:", error.code);
+  }
 
-    process.exitCode = 1;
+  process.exitCode = 1;
 });
