@@ -63,13 +63,17 @@ function hasNewCloudfamLinks(post) {
 const AUTOMATIC_RETRY_DELAY_MS = 5 * 60 * 1000;
 
 const TEMPORARY_ERROR_CODES = new Set([
+  "NETWORK_ERROR",
   "ECONNRESET",
   "ECONNREFUSED",
   "ECONNABORTED",
   "ENETUNREACH",
   "ENETDOWN",
   "EHOSTUNREACH",
+  "EHOSTDOWN",
   "EAI_AGAIN",
+  "ENOTFOUND",
+  "EPIPE",
   "ETIMEDOUT",
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_HEADERS_TIMEOUT",
@@ -81,15 +85,29 @@ const TEMPORARY_ERROR_CODES = new Set([
   "SIGNED_URL_REJECTED",
   "DOWNLOAD_CANCELLED",
   "PROCESS_INTERRUPTED",
+  "DOWNLOAD_FOLDER_LOCKED",
 ]);
 
 function isTemporaryDownloadError(error) {
-  if (!error) return false;
+  const visited = new Set();
 
-  return (
-    TEMPORARY_ERROR_CODES.has(error.code) ||
-    TEMPORARY_ERROR_CODES.has(error.cause?.code)
-  );
+  let current = error;
+
+  while (current && typeof current === "object") {
+    if (visited.has(current)) {
+      break;
+    }
+
+    visited.add(current);
+
+    if (TEMPORARY_ERROR_CODES.has(current.code)) {
+      return true;
+    }
+
+    current = current.cause;
+  }
+
+  return false;
 }
 
 function createRetrySchedule(error, previousCount = 0) {

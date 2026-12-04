@@ -122,6 +122,217 @@ function preparePost(uniqueId) {
   return post;
 }
 
+
+async function recoverStartupDownloads() {
+  const {
+    recoverStoredTransactions,
+  } = require("./storageTransaction.js");
+
+  const {
+    recoverCompletedStagingFiles,
+  } = require("./downloader/multipartDownloader.js");
+
+  const {
+    withDownloadLock,
+  } = require("./downloader/downloadLock.js");
+
+  const posts = loadPosts();
+
+  const downloadRoot = path.resolve(
+    config.downloadDirectory
+  );
+
+  const summary = {
+    checked: 0,
+    recovered: 0,
+    completed: 0,
+    failed: 0,
+  };
+
+  for (const post of posts) {
+    if (
+      post.status !== "pending" ||
+      post.storageLayout !== "staging-v1" ||
+      !post.folderName
+    ) {
+      continue;
+    }
+
+    summary.checked++;
+
+    try {
+      const directory = path.resolve(
+        downloadRoot,
+        post.folderName
+      );
+
+      if (path.dirname(directory) !== downloadRoot) {
+        throw new Error("Invalid download folder.");
+      }
+
+      const stagingDirectory = getStagingDirectory(
+        downloadRoot,
+        post.uniqueId
+      );
+
+      const sourceUrls = getCloudfamLinks(post);
+
+      if (sourceUrls.length === 0) {
+        continue;
+      }
+
+      let stagingExists = true;
+
+      try {
+        const stats = await fs.lstat(stagingDirectory);
+
+        if (!stats.isDirectory()) {
+          throw new Error("Invalid staging directory.");
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT") {
+          throw error;
+        }
+
+        stagingExists = false;
+      }
+
+      const recoveryOptions = {
+        transactionDirectory: TRANSACTION_DIRECTORY,
+        metadataDirectory: METADATA_DIRECTORY,
+        recordId: post.uniqueId,
+        stagingDirectory,
+        destinationDirectory: directory,
+      };
+
+      if (stagingExists) {
+        await withDownloadLock(
+          stagingDirectory,
+          async (signal) => {
+            signal.throwIfAborted();
+
+            await recoverStoredTransactions(
+              recoveryOptions
+            );
+
+            await recoverCompletedStagingFiles({
+              ...recoveryOptions,
+              sourceUrls,
+            });
+
+            signal.throwIfAborted();
+          }
+        );
+      } else {
+        await recoverStoredTransactions(
+          recoveryOptions
+        );
+      }
+
+      const manifest = await loadFileManifest(
+        METADATA_DIRECTORY,
+        post.uniqueId
+      );
+
+      const expectedLinks = new Set(sourceUrls);
+
+      const records = manifest.files.filter(
+        (file) =>
+          expectedLinks.has(file.sourceUrl) &&
+          file.status === "completed"
+      );
+
+      const progress = await reconcileDownloadProgress(
+        directory,
+        records,
+        stagingDirectory
+      );
+
+      if (
+        progress.missingFiles > 0 ||
+        progress.invalidFiles > 0 ||
+        progress.unverifiablePartialFiles > 0
+      ) {
+        throw new Error(
+          "Stored download files require inspection."
+        );
+      }
+
+      updateDownloadStatus(post.uniqueId, {
+        totalFiles: sourceUrls.length,
+        completedFiles: progress.completedFiles,
+        completedBytes: progress.completedBytes,
+        partialFiles: progress.partialFiles,
+        partialBytes: progress.partialBytes,
+        lastVerifiedAt: progress.lastVerifiedAt,
+      });
+
+      summary.recovered++;
+
+      const completedLinks = new Set(
+        records.map((file) => file.sourceUrl)
+      );
+
+      const allCompleted = sourceUrls.every(
+        (url) => completedLinks.has(url)
+      );
+
+      if (
+        allCompleted &&
+        progress.completedFiles === sourceUrls.length &&
+        progress.partialFiles === 0 &&
+        progress.emptyPartialFiles === 0
+      ) {
+        const latestPost = loadPosts().find(
+          (item) => item.uniqueId === post.uniqueId
+        );
+
+        if (!latestPost || latestPost.status !== "pending") {
+          continue;
+        }
+
+        const inspection = await inspectDownloadFolder(
+          latestPost
+        );
+
+        if (inspection.ready) {
+          await safelyCompleteDownload(
+            post.uniqueId,
+            inspection,
+            "automatic"
+          );
+
+          const savedPost = loadPosts().find(
+            (item) => item.uniqueId === post.uniqueId
+          );
+
+          if (savedPost?.status === "completed") {
+            summary.completed++;
+          }
+        }
+      }
+    } catch (error) {
+      summary.failed++;
+
+      updateDownloadStatus(post.uniqueId, {
+        status: "failed",
+        lastError: "STARTUP_RECOVERY_FAILED",
+        retryRequired: true,
+        retryMode: "manual",
+        nextRetryAt: null,
+      });
+
+      console.error(
+        "Startup recovery failed:",
+        post.uniqueId,
+        error.code ?? error.name
+      );
+    }
+  }
+
+  return summary;
+}
+
 async function selectStorageLayout(post, directory) {
   if (["legacy", "staging-v1"].includes(post.storageLayout)) {
     return post.storageLayout;
@@ -545,4 +756,5 @@ module.exports = {
   preparePost,
   startQueue,
   stopQueue,
+  recoverStartupDownloads,
 };

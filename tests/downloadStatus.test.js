@@ -403,3 +403,63 @@ test("Automatic retry counter increments", () => {
 
   assert.equal(result.automaticRetryCount, 5);
 });
+
+test("Wrapped network errors are automatically retryable", () => {
+  assert.equal(
+    isTemporaryDownloadError({
+      code: "NETWORK_ERROR",
+    }),
+    true
+  );
+});
+
+test("Deeply nested network errors are recognized", () => {
+  assert.equal(
+    isTemporaryDownloadError({
+      cause: {
+        cause: {
+          code: "ECONNRESET",
+        },
+      },
+    }),
+    true
+  );
+});
+
+test("Temporary DNS resolution failures are recognized", () => {
+  assert.equal(
+    isTemporaryDownloadError({
+      code: "ENOTFOUND",
+    }),
+    true
+  );
+});
+
+test("Temporarily locked download folders are retryable", () => {
+  assert.equal(
+    isTemporaryDownloadError({
+      code: "DOWNLOAD_FOLDER_LOCKED",
+    }),
+    true
+  );
+});
+
+test("Circular error causes do not cause infinite loops", () => {
+  const error = new Error("Unknown failure");
+
+  error.cause = error;
+
+  assert.equal(
+    isTemporaryDownloadError(error),
+    false
+  );
+});
+
+test("Disk full errors remain manual retry only", () => {
+  assert.equal(
+    isTemporaryDownloadError({
+      code: "DISK_FULL",
+    }),
+    false
+  );
+});
