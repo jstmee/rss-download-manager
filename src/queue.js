@@ -110,9 +110,7 @@ function preparePost(uniqueId) {
     savePosts(posts);
   }
 
-  createDownloadFolder(post);
-
-  return post;
+    return post;
 }
 
 async function tryAutomaticDownload(post) {

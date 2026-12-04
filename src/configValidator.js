@@ -80,6 +80,42 @@ function validateConfig(config) {
   }
 
   // =================================
+// RSS FEED CODES
+// =================================
+
+if (config.feedCodes !== undefined) {
+  if (!isPlainObject(config.feedCodes)) {
+    errors.push("feedCodes must be an object.");
+  } else {
+    const seenCodes = new Set();
+
+    for (const [url, code] of Object.entries(config.feedCodes)) {
+      if (
+        !Array.isArray(config.rssFeeds) ||
+        !config.rssFeeds.includes(url)
+      ) {
+        errors.push("feedCodes contains an unconfigured RSS URL.");
+      }
+
+      if (
+        typeof code !== "string" ||
+        !/^[a-z0-9][a-z0-9-]{0,19}$/.test(code) ||
+        code === "unknown"
+      ) {
+        errors.push(`Invalid feed code: ${String(code)}`);
+        continue;
+      }
+
+      if (seenCodes.has(code)) {
+        errors.push(`Duplicate feed code: ${code}`);
+      }
+
+      seenCodes.add(code);
+    }
+  }
+}
+
+  // =================================
   // SUPPORTED HOSTS
   // =================================
 

@@ -1,4 +1,3 @@
-
 const test = require("node:test");
 
 const assert = require("node:assert/strict");
@@ -11,60 +10,49 @@ const http = require("node:http");
 
 const { spawn } = require("node:child_process");
 
-const { setTimeout: sleep } =
-    require("node:timers/promises");
+const { setTimeout: sleep } = require("node:timers/promises");
 
-const PROJECT_DIR = path.join(
-    __dirname,
-    ".."
-);
+const PROJECT_DIR = path.join(__dirname, "..");
 
 const TEST_TIMEOUT = 30000;
 
-
 function createPost(id, overrides = {}) {
-    return {
-        id,
+  return {
+    id,
 
-        title: `Integration Post ${id}`,
+    title: `Integration Post ${id}`,
 
-        url: `https://example.com/topic/${id}-sample-post/`,
+    url: `https://example.com/topic/${id}-sample-post/`,
 
-        pubDate: new Date(
-            Date.UTC(2026, 0, 1) +
-            id * 60000
-        ).toUTCString(),
+    pubDate: new Date(Date.UTC(2026, 0, 1) + id * 60000).toUTCString(),
 
-        links: [
-            `https://cloudfam.io/file${id}`
-        ],
+    links: [`https://cloudfam.io/file${id}`],
 
-        ...overrides
-    };
+    ...overrides,
+  };
 }
-
 
 function escapeXML(value) {
-    return String(value)
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;")
-        .replaceAll("'", "&apos;");
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
 }
 
-
 function createRSS(posts = []) {
-    const items = posts.map(post => {
-        const description = post.links
-            .map(link => {
-                return `<a href="${escapeXML(link)}">
+  const items = posts
+    .map((post) => {
+      const description = post.links
+        .map((link) => {
+          return `<a href="${escapeXML(link)}">
                     Download
                 </a>`;
-            })
-            .join("");
+        })
+        .join("");
 
-        return `
+      return `
             <item>
                 <title>${escapeXML(post.title)}</title>
                 <link>${escapeXML(post.url)}</link>
@@ -75,9 +63,10 @@ function createRSS(posts = []) {
                 </description>
             </item>
         `;
-    }).join("");
+    })
+    .join("");
 
-    return `
+  return `
         <rss version="2.0">
             <channel>
                 <title>Integration Test Feed</title>
@@ -90,670 +79,507 @@ function createRSS(posts = []) {
     `;
 }
 
-
 async function createTestServer() {
-    const feeds = new Map();
+  const feeds = new Map();
 
-    const server = http.createServer(
-        (request, response) => {
-            const posts = feeds.get(
-                request.url
-            );
+  const server = http.createServer((request, response) => {
+    const posts = feeds.get(request.url);
 
-            if (!posts) {
-                response.writeHead(404);
-                response.end("Not found");
-                return;
-            }
+    if (!posts) {
+      response.writeHead(404);
+      response.end("Not found");
+      return;
+    }
 
-            response.writeHead(200, {
-                "Content-Type":
-                    "application/rss+xml"
-            });
-
-            response.end(
-                createRSS(posts)
-            );
-        }
-    );
-
-    await new Promise((resolve, reject) => {
-        server.once("error", reject);
-
-        server.listen(
-            0,
-            "127.0.0.1",
-            resolve
-        );
+    response.writeHead(200, {
+      "Content-Type": "application/rss+xml",
     });
 
-    const port = server.address().port;
+    response.end(createRSS(posts));
+  });
 
-    return {
-        baseURL: `http://127.0.0.1:${port}`,
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
 
-        setFeed(route, posts) {
-            feeds.set(route, posts);
-        },
+    server.listen(0, "127.0.0.1", resolve);
+  });
 
-        async close() {
-            await new Promise(resolve => {
-                server.close(resolve);
-                server.closeAllConnections();
-            });
-        }
-    };
+  const port = server.address().port;
+
+  return {
+    baseURL: `http://127.0.0.1:${port}`,
+
+    setFeed(route, posts) {
+      feeds.set(route, posts);
+    },
+
+    async close() {
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    },
+  };
 }
-
 
 async function waitUntil(
-    condition,
-    description = "Condition",
-    timeout = 15000
+  condition,
+  description = "Condition",
+  timeout = 15000,
 ) {
-    const startedAt = Date.now();
+  const startedAt = Date.now();
 
-    while (
-        Date.now() - startedAt < timeout
-    ) {
-        const result = condition();
+  while (Date.now() - startedAt < timeout) {
+    const result = condition();
 
-        if (result) {
-            return result;
-        }
-
-        await sleep(50);
+    if (result) {
+      return result;
     }
 
-    throw new Error(
-        `Timed out waiting for: ${description}`
-    );
-}
+    await sleep(50);
+  }
 
+  throw new Error(`Timed out waiting for: ${description}`);
+}
 
 async function createTestEnvironment(t) {
-    const tempDir = fs.mkdtempSync(
-        path.join(
-            PROJECT_DIR,
-            ".integration-test-"
-        )
-    );
+  const tempDir = fs.mkdtempSync(path.join(PROJECT_DIR, ".integration-test-"));
 
-    const processes = new Set();
+  const processes = new Set();
 
-    let server;
+  let server;
 
-    t.after(async () => {
-        for (const app of processes) {
-            await app.stop();
-        }
+  t.after(async () => {
+    for (const app of processes) {
+      await app.stop();
+    }
 
-        if (server) {
-            await server.close();
-        }
+    if (server) {
+      await server.close();
+    }
 
-        fs.rmSync(tempDir, {
-            recursive: true,
-            force: true,
-            maxRetries: 5,
-            retryDelay: 100
-        });
+    fs.rmSync(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
     });
+  });
 
-    server = await createTestServer();
+  server = await createTestServer();
 
-    fs.cpSync(
-        path.join(PROJECT_DIR, "src"),
-        path.join(tempDir, "src"),
-        { recursive: true }
-    );
+  fs.cpSync(path.join(PROJECT_DIR, "src"), path.join(tempDir, "src"), {
+    recursive: true,
+  });
 
-    fs.copyFileSync(
-        path.join(PROJECT_DIR, "index.js"),
-        path.join(tempDir, "index.js")
-    );
+  fs.copyFileSync(
+    path.join(PROJECT_DIR, "index.js"),
+    path.join(tempDir, "index.js"),
+  );
 
-    fs.copyFileSync(
-        path.join(PROJECT_DIR, "manage.js"),
-        path.join(tempDir, "manage.js")
-    );
+  fs.copyFileSync(
+    path.join(PROJECT_DIR, "manage.js"),
+    path.join(tempDir, "manage.js"),
+  );
 
-    fs.copyFileSync(
-        path.join(PROJECT_DIR, "package.json"),
-        path.join(tempDir, "package.json")
-    );
+  fs.copyFileSync(
+    path.join(PROJECT_DIR, "package.json"),
+    path.join(tempDir, "package.json"),
+  );
 
-    const config = JSON.parse(
-        fs.readFileSync(
-            path.join(
-                PROJECT_DIR,
-                "config.json"
-            ),
-            "utf8"
-        )
-    );
+  const config = JSON.parse(
+    fs.readFileSync(path.join(PROJECT_DIR, "config.json"), "utf8"),
+  );
 
-    const testConfig = {
-        ...config,
+  const testConfig = {
+    ...config,
 
-        rssFeeds: [
-            `${server.baseURL}/feed1.xml`,
-            `${server.baseURL}/feed2.xml`
-        ],
+    rssFeeds: [`${server.baseURL}/feed1.xml`, `${server.baseURL}/feed2.xml`],
+    feedCodes: {},
+    downloadMode: "manual",
 
-        preferredHost: "cloudfam",
+    preferredHost: "cloudfam",
 
-        supportedHosts: {
-            cloudfam: ["cloudfam.io"],
-            upfiles: ["upfiles.com"]
-        },
+    supportedHosts: {
+      cloudfam: ["cloudfam.io"],
+      upfiles: ["upfiles.com"],
+    },
 
-        checkIntervalMinutes: 0.01,
+    checkIntervalMinutes: 0.01,
 
-        downloadDirectory: "./downloads",
+    downloadDirectory: "./downloads",
 
-        processingOrder: "oldest",
+    processingOrder: "oldest",
 
-        emptyQueueBehavior: "wait",
+    emptyQueueBehavior: "wait",
 
-        skippedPostsBehavior: "skip-session"
-    };
+    skippedPostsBehavior: "skip-session",
+  };
 
-    fs.writeFileSync(
-        path.join(tempDir, "config.json"),
+  fs.writeFileSync(
+    path.join(tempDir, "config.json"),
 
-        JSON.stringify(testConfig, null, 4),
+    JSON.stringify(testConfig, null, 4),
 
-        "utf8"
-    );
+    "utf8",
+  );
 
-    server.setFeed("/feed1.xml", []);
-    server.setFeed("/feed2.xml", []);
+  server.setFeed("/feed1.xml", []);
+  server.setFeed("/feed2.xml", []);
 
-    function readPosts() {
-        const postsFile = path.join(
-            tempDir,
-            "posts.json"
-        );
+  function readPosts() {
+    const postsFile = path.join(tempDir, "posts.json");
 
-        if (!fs.existsSync(postsFile)) {
-            return [];
-        }
-
-        return JSON.parse(
-            fs.readFileSync(postsFile, "utf8")
-        );
+    if (!fs.existsSync(postsFile)) {
+      return [];
     }
 
-    function findPost(id) {
-        return readPosts().find(
-            post =>
-                post.uniqueId ===
-                `example.com_${id}`
-        );
-    }
+    return JSON.parse(fs.readFileSync(postsFile, "utf8"));
+  }
 
-    function startApp() {
-        const app = createApplicationProcess(
-            tempDir
-        );
+  function findPost(id) {
+    return readPosts().find((post) => post.uniqueId === `example.com_${id}`);
+  }
 
-        processes.add(app);
+  function startApp() {
+    const app = createApplicationProcess(tempDir);
 
-        return app;
-    }
+    processes.add(app);
 
-    return {
-        tempDir,
-        server,
-        readPosts,
-        findPost,
-        startApp
-    };
+    return app;
+  }
+
+  return {
+    tempDir,
+    server,
+    readPosts,
+    findPost,
+    startApp,
+  };
 }
-
 
 function createApplicationProcess(directory) {
-    const child = spawn(
-        process.execPath,
+  const child = spawn(
+    process.execPath,
 
-        ["index.js"],
+    ["index.js"],
 
-        {
-            cwd: directory,
+    {
+      cwd: directory,
 
-            stdio: [
-                "pipe",
-                "pipe",
-                "pipe"
-            ],
+      stdio: ["pipe", "pipe", "pipe"],
 
-            windowsHide: true
+      windowsHide: true,
+    },
+  );
+
+  let output = "";
+  let closed = false;
+
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+
+  child.stdout.on("data", (data) => {
+    output += data;
+  });
+
+  child.stderr.on("data", (data) => {
+    output += data;
+  });
+
+  child.stdin.on("error", () => {});
+
+  const exitPromise = new Promise((resolve) => {
+    child.once("close", (code, signal) => {
+      closed = true;
+
+      resolve({
+        code,
+        signal,
+        output,
+      });
+    });
+
+    child.once("error", (error) => {
+      output += error.message;
+    });
+  });
+
+  return {
+    getOutput() {
+      return output;
+    },
+
+    send(command) {
+      if (closed) {
+        throw new Error("Application already closed");
+      }
+
+      child.stdin.write(command + "\n");
+    },
+
+    async waitForText(text, from = 0) {
+      return waitUntil(() => {
+        if (output.indexOf(text, from) !== -1) {
+          return true;
         }
-    );
 
-    let output = "";
-    let closed = false;
-
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-
-    child.stdout.on("data", data => {
-        output += data;
-    });
-
-    child.stderr.on("data", data => {
-        output += data;
-    });
-
-    child.stdin.on("error", () => {});
-
-    const exitPromise = new Promise(resolve => {
-        child.once("close", (code, signal) => {
-            closed = true;
-
-            resolve({
-                code,
-                signal,
-                output
-            });
-        });
-
-        child.once("error", error => {
-            output += error.message;
-        });
-    });
-
-    return {
-        getOutput() {
-            return output;
-        },
-
-        send(command) {
-            if (closed) {
-                throw new Error(
-                    "Application already closed"
-                );
-            }
-
-            child.stdin.write(
-                command + "\n"
-            );
-        },
-
-        async waitForText(text, from = 0) {
-            return waitUntil(() => {
-                if (
-                    output.indexOf(text, from) !== -1
-                ) {
-                    return true;
-                }
-
-                if (closed) {
-                    throw new Error(
-                        "Application closed unexpectedly:\n" +
-                        output
-                    );
-                }
-
-                return false;
-
-            }, `Application output: ${text}`);
-        },
-
-        async waitForExit(timeout = 10000) {
-            await waitUntil(
-                () => closed,
-                "Application exit",
-                timeout
-            );
-
-            return exitPromise;
-        },
-
-        async stop() {
-            if (!closed) {
-                child.stdin.end();
-
-                try {
-                    await this.waitForExit(3000);
-
-                } catch {
-                    child.kill();
-
-                    await this.waitForExit(5000);
-                }
-            }
+        if (closed) {
+          throw new Error("Application closed unexpectedly:\n" + output);
         }
-    };
+
+        return false;
+      }, `Application output: ${text}`);
+    },
+
+    async waitForExit(timeout = 10000) {
+      await waitUntil(() => closed, "Application exit", timeout);
+
+      return exitPromise;
+    },
+
+    async stop() {
+      if (!closed) {
+        child.stdin.end();
+
+        try {
+          await this.waitForExit(3000);
+        } catch {
+          child.kill();
+
+          await this.waitForExit(5000);
+        }
+      }
+    },
+  };
 }
 
-
 test(
-    "Application captures initial RSS posts",
-    { timeout: TEST_TIMEOUT },
+  "Application captures initial RSS posts",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
+    env.server.setFeed(
+      "/feed1.xml",
 
-            [
-                createPost(100),
-                createPost(200),
-                createPost(300)
-            ]
-        );
+      [createPost(100), createPost(200), createPost(300)],
+    );
 
-        env.startApp();
+    env.startApp();
 
-        await waitUntil(
-            () => env.readPosts().length === 3,
+    await waitUntil(
+      () => env.readPosts().length === 3,
 
-            "Initial RSS capture"
-        );
+      "Initial RSS capture",
+    );
 
-        assert.equal(
-            env.readPosts().length,
-            3
-        );
+    assert.equal(env.readPosts().length, 3);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        assert.equal(
-            env.findPost(200).status,
-            "pending"
-        );
+    assert.equal(env.findPost(200).status, "pending");
 
-        assert.equal(
-            env.findPost(300).status,
-            "pending"
-        );
-    }
+    assert.equal(env.findPost(300).status, "pending");
+  },
 );
 
-
 test(
-    "Application prevents duplicates across RSS feeds",
-    { timeout: TEST_TIMEOUT },
+  "Application prevents duplicates across RSS feeds",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
+    env.server.setFeed(
+      "/feed1.xml",
 
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+      [createPost(100), createPost(200)],
+    );
 
-        env.server.setFeed(
-            "/feed2.xml",
+    env.server.setFeed(
+      "/feed2.xml",
 
-            [
-                createPost(200),
-                createPost(300)
-            ]
-        );
+      [createPost(200), createPost(300)],
+    );
 
-        env.startApp();
+    env.startApp();
 
-        await waitUntil(
-            () => env.readPosts().length === 3,
+    await waitUntil(
+      () => env.readPosts().length === 3,
 
-            "Capture posts from both feeds"
-        );
+      "Capture posts from both feeds",
+    );
 
-        const posts = env.readPosts();
+    const posts = env.readPosts();
 
-        const uniqueIds = new Set(
-            posts.map(post => post.uniqueId)
-        );
+    const uniqueIds = new Set(posts.map((post) => post.uniqueId));
 
-        assert.equal(posts.length, 3);
+    assert.equal(posts.length, 3);
 
-        assert.equal(uniqueIds.size, 3);
-    }
+    assert.equal(uniqueIds.size, 3);
+  },
 );
 
-
 test(
-    "Application prepares the oldest post first",
-    { timeout: TEST_TIMEOUT },
+  "Application prepares the oldest post first",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
+    env.server.setFeed(
+      "/feed1.xml",
 
-            [
-                createPost(300),
-                createPost(200),
-                createPost(100)
-            ]
-        );
+      [createPost(300), createPost(200), createPost(100)],
+    );
 
-        env.startApp();
+    env.startApp();
 
-        await waitUntil(() => {
-            const post = env.findPost(100);
+    await waitUntil(() => {
+      const post = env.findPost(100);
 
-            if (!post?.folderName) {
-                return false;
-            }
+      return Boolean(post?.folderName);
+    }, "Oldest post folder assignment");
 
-            return fs.existsSync(
-                path.join(
-                    env.tempDir,
-                    "downloads",
-                    post.folderName
-                )
-            );
+    assert.ok(env.findPost(100).folderName);
 
-        }, "Oldest post folder creation");
+    assert.equal(env.findPost(200).folderName, null);
 
-        assert.ok(
-            env.findPost(100).folderName
-        );
+    assert.equal(env.findPost(300).folderName, null);
 
-        assert.equal(
-            env.findPost(200).folderName,
-            null
-        );
+    const folderPath = path.join(
+      env.tempDir,
 
-        assert.equal(
-            env.findPost(300).folderName,
-            null
-        );
+      "downloads",
 
-        const folderPath = path.join(
-            env.tempDir,
+      env.findPost(100).folderName,
+    );
 
-            "downloads",
-
-            env.findPost(100).folderName
-        );
-
-        assert.ok(
-            fs.statSync(folderPath)
-                .isDirectory()
-        );
-    }
+    assert.equal(
+    fs.existsSync(folderPath),
+    false
+);
+  },
 );
 
-
 test(
-    "Application discovers new posts during background monitoring",
-    { timeout: TEST_TIMEOUT },
+  "Application discovers new posts during background monitoring",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        env.startApp();
+    env.startApp();
 
-        await waitUntil(
-            () => env.findPost(100),
+    await waitUntil(
+      () => env.findPost(100),
 
-            "Initial post discovery"
-        );
+      "Initial post discovery",
+    );
 
-        env.server.setFeed(
-            "/feed1.xml",
+    env.server.setFeed(
+      "/feed1.xml",
 
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+      [createPost(100), createPost(200)],
+    );
 
-        await waitUntil(
-            () => env.findPost(200),
+    await waitUntil(
+      () => env.findPost(200),
 
-            "Background post discovery"
-        );
+      "Background post discovery",
+    );
 
-        assert.equal(
-            env.readPosts().length,
-            2
-        );
+    assert.equal(env.readPosts().length, 2);
 
-        assert.equal(
-            env.findPost(200).status,
-            "pending"
-        );
-    }
+    assert.equal(env.findPost(200).status, "pending");
+  },
 );
 
-
 test(
-    "Application preserves posts removed from RSS feed",
-    { timeout: TEST_TIMEOUT },
+  "Application preserves posts removed from RSS feed",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
+    env.server.setFeed(
+      "/feed1.xml",
 
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+      [createPost(100), createPost(200)],
+    );
 
-        env.startApp();
+    env.startApp();
 
-        await waitUntil(
-            () => env.readPosts().length === 2,
+    await waitUntil(
+      () => env.readPosts().length === 2,
 
-            "Initial posts saved"
-        );
+      "Initial posts saved",
+    );
 
-        env.server.setFeed(
-            "/feed1.xml",
+    env.server.setFeed(
+      "/feed1.xml",
 
-            [
-                createPost(200),
-                createPost(300)
-            ]
-        );
+      [createPost(200), createPost(300)],
+    );
 
-        await waitUntil(
-            () => env.findPost(300),
+    await waitUntil(
+      () => env.findPost(300),
 
-            "Updated RSS feed processed"
-        );
+      "Updated RSS feed processed",
+    );
 
-        assert.ok(env.findPost(100));
+    assert.ok(env.findPost(100));
 
-        assert.ok(env.findPost(200));
+    assert.ok(env.findPost(200));
 
-        assert.ok(env.findPost(300));
+    assert.ok(env.findPost(300));
 
-        assert.equal(
-            env.readPosts().length,
-            3
-        );
-    }
+    assert.equal(env.readPosts().length, 3);
+  },
 );
 
-
 test(
-    "Application prevents simultaneous instances",
-    { timeout: TEST_TIMEOUT },
+  "Application prevents simultaneous instances",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        const firstApp = env.startApp();
+    const firstApp = env.startApp();
 
-        const lockFile = path.join(
-            env.tempDir,
-            "app.lock"
-        );
+    const lockFile = path.join(env.tempDir, "app.lock");
 
-        await waitUntil(() => {
-            if (!fs.existsSync(lockFile)) {
-                return false;
-            }
+    await waitUntil(() => {
+      if (!fs.existsSync(lockFile)) {
+        return false;
+      }
 
-            try {
-                const lock = JSON.parse(
-                    fs.readFileSync(
-                        lockFile,
-                        "utf8"
-                    )
-                );
+      try {
+        const lock = JSON.parse(fs.readFileSync(lockFile, "utf8"));
 
-                return Boolean(lock.token);
+        return Boolean(lock.token);
+      } catch {
+        return false;
+      }
+    }, "Application lock creation");
 
-            } catch {
-                return false;
-            }
+    const secondApp = env.startApp();
 
-        }, "Application lock creation");
+    const result = await secondApp.waitForExit();
 
-        const secondApp = env.startApp();
+    assert.notEqual(result.code, 0);
 
-        const result =
-            await secondApp.waitForExit();
+    assert.match(result.output, /locked/i);
 
-        assert.notEqual(
-            result.code,
-            0
-        );
+    assert.ok(fs.existsSync(lockFile));
 
-        assert.match(
-            result.output,
-            /locked/i
-        );
-
-        assert.ok(
-            fs.existsSync(lockFile)
-        );
-
-        await firstApp.stop();
-    }
+    await firstApp.stop();
+  },
 );
-
 
 const COMMAND_PROMPT = "Enter command: ";
 
@@ -761,1178 +587,638 @@ const CONFIRMATION_PROMPT = "(Y/N): ";
 
 const REASON_PROMPT = "Select reason: ";
 
-
 async function startInteractiveApp(env) {
-    const app = env.startApp();
+  const app = env.startApp();
 
-    await app.waitForText(
-        COMMAND_PROMPT
-    );
+  await app.waitForText(COMMAND_PROMPT);
 
-    return app;
+  return app;
 }
 
+async function sendAndWait(app, command, expectedText) {
+  const outputPosition = app.getOutput().length;
 
-async function sendAndWait(
-    app,
-    command,
-    expectedText
-) {
-    const outputPosition =
-        app.getOutput().length;
+  app.send(command);
 
-    app.send(command);
-
-    await app.waitForText(
-        expectedText,
-        outputPosition
-    );
+  await app.waitForText(expectedText, outputPosition);
 }
-
 
 async function quitApplication(app) {
-    app.send("Q");
+  app.send("Q");
 
-    const result =
-        await app.waitForExit();
+  const result = await app.waitForExit();
 
-    assert.equal(
-        result.code,
-        0,
-        result.output
-    );
+  assert.equal(result.code, 0, result.output);
 
-    assert.equal(
-        result.signal,
-        null
-    );
+  assert.equal(result.signal, null);
 
-    return result;
+  return result;
 }
-
 
 function getPostFolder(env, id) {
-    const post = env.findPost(id);
+  const post = env.findPost(id);
 
-    assert.ok(post);
+  assert.ok(post);
 
-    assert.ok(post.folderName);
+  assert.ok(post.folderName);
 
-    return path.join(
-        env.tempDir,
-        "downloads",
-        post.folderName
-    );
+  return path.join(env.tempDir, "downloads", post.folderName);
 }
-
 
 function createDownloadedFile(
-    env,
-    id,
-    filename,
-    content = "Sample downloaded file"
+  env,
+  id,
+  filename,
+  content = "Sample downloaded file",
 ) {
-    const folder =
-        getPostFolder(env, id);
+  const folder = getPostFolder(env, id);
 
-    const filePath = path.join(
-        folder,
-        filename
-    );
+  const filePath = path.join(folder, filename);
 
-    fs.mkdirSync(
-        path.dirname(filePath),
-        { recursive: true }
-    );
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
 
-    fs.writeFileSync(
-        filePath,
-        content
-    );
+  fs.writeFileSync(filePath, content);
 
-    return filePath;
+  return filePath;
 }
 
-
 test(
-    "D command completes a downloaded post",
-    { timeout: TEST_TIMEOUT },
+  "D command completes a downloaded post",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100), createPost(200)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        createDownloadedFile(
-            env,
-            100,
-            "video.mp4"
-        );
+    createDownloadedFile(env, 100, "video.mp4");
 
-        await sendAndWait(
-            app,
-            "D",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "D", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "Y", COMMAND_PROMPT);
 
-        const post = env.findPost(100);
+    const post = env.findPost(100);
 
-        assert.equal(
-            post.status,
-            "completed"
-        );
+    assert.equal(post.status, "completed");
 
-        assert.equal(
-            post.completionMethod,
-            "manual"
-        );
+    assert.equal(post.completionMethod, "manual");
 
-        assert.ok(post.completedAt);
+    assert.ok(post.completedAt);
 
-        assert.ok(
-            env.findPost(200).folderName
-        );
+    assert.ok(env.findPost(200).folderName);
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "D command rejects an empty download folder",
-    { timeout: TEST_TIMEOUT },
+  "D command rejects an empty download folder",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "D",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "D", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "D command rejects incomplete download files",
-    { timeout: TEST_TIMEOUT },
+  "D command rejects incomplete download files",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        createDownloadedFile(
-            env,
-            100,
-            "video.mp4"
-        );
+    createDownloadedFile(env, 100, "video.mp4");
 
-        createDownloadedFile(
-            env,
-            100,
-            "video2.mp4.part"
-        );
+    createDownloadedFile(env, 100, "video2.mp4.part");
 
-        await sendAndWait(
-            app,
-            "D",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "D", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "D command preserves pending status when confirmation is cancelled",
-    { timeout: TEST_TIMEOUT },
+  "D command preserves pending status when confirmation is cancelled",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        createDownloadedFile(
-            env,
-            100,
-            "video.mp4"
-        );
+    createDownloadedFile(env, 100, "video.mp4");
 
-        await sendAndWait(
-            app,
-            "D",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "D", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "N",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "N", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "D command rechecks files after confirmation",
-    { timeout: TEST_TIMEOUT },
+  "D command rechecks files after confirmation",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        const filePath =
-            createDownloadedFile(
-                env,
-                100,
-                "video.mp4"
-            );
+    const filePath = createDownloadedFile(env, 100, "video.mp4");
 
-        await sendAndWait(
-            app,
-            "D",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "D", CONFIRMATION_PROMPT);
 
-        fs.unlinkSync(filePath);
+    fs.unlinkSync(filePath);
 
-        await sendAndWait(
-            app,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "Y", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "A command completes a previously downloaded post",
-    { timeout: TEST_TIMEOUT },
+  "A command completes a previously downloaded post",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100), createPost(200)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "A",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "A", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "Y", COMMAND_PROMPT);
 
-        const post = env.findPost(100);
+    const post = env.findPost(100);
 
-        assert.equal(
-            post.status,
-            "completed"
-        );
+    assert.equal(post.status, "completed");
 
-        assert.equal(
-            post.completionMethod,
-            "previous"
-        );
+    assert.equal(post.completionMethod, "previous");
 
-        assert.ok(post.completedAt);
+    assert.ok(post.completedAt);
 
-        assert.ok(
-            env.findPost(200).folderName
-        );
+    assert.ok(env.findPost(200).folderName);
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "A command supports cancellation",
-    { timeout: TEST_TIMEOUT },
+  "A command supports cancellation",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "A",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "A", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "N",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "N", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "S command skips a post without changing permanent status",
-    { timeout: TEST_TIMEOUT },
+  "S command skips a post without changing permanent status",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200),
-                createPost(300)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [
+      createPost(100),
+      createPost(200),
+      createPost(300),
+    ]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "S",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "S", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        assert.ok(
-            env.findPost(200).folderName
-        );
+    assert.ok(env.findPost(200).folderName);
 
-        assert.equal(
-            env.findPost(300).folderName,
-            null
-        );
+    assert.equal(env.findPost(300).folderName, null);
 
-        await sendAndWait(
-            app,
-            "S",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "S", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(200).status,
-            "pending"
-        );
+    assert.equal(env.findPost(200).status, "pending");
 
-        assert.ok(
-            env.findPost(300).folderName
-        );
+    assert.ok(env.findPost(300).folderName);
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "Session-skipped posts return after application restart",
-    { timeout: TEST_TIMEOUT },
+  "Session-skipped posts return after application restart",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100), createPost(200)]);
 
-        const firstApp =
-            await startInteractiveApp(env);
+    const firstApp = await startInteractiveApp(env);
 
-        await sendAndWait(
-            firstApp,
-            "S",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(firstApp, "S", COMMAND_PROMPT);
 
-        await quitApplication(firstApp);
+    await quitApplication(firstApp);
 
-        const secondApp =
-            await startInteractiveApp(env);
+    const secondApp = await startInteractiveApp(env);
 
-        await sendAndWait(
-            secondApp,
-            "A",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(secondApp, "A", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            secondApp,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(secondApp, "Y", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "completed"
-        );
+    assert.equal(env.findPost(100).status, "completed");
 
-        assert.equal(
-            env.findPost(200).status,
-            "pending"
-        );
+    assert.equal(env.findPost(200).status, "pending");
 
-        await quitApplication(secondApp);
-    }
+    await quitApplication(secondApp);
+  },
 );
 
-
 test(
-    "I command permanently ignores a post",
-    { timeout: TEST_TIMEOUT },
+  "I command permanently ignores a post",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100), createPost(200)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "I",
-            REASON_PROMPT
-        );
+    await sendAndWait(app, "I", REASON_PROMPT);
 
-        await sendAndWait(
-            app,
-            "2",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "2", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "Y", COMMAND_PROMPT);
 
-        const post = env.findPost(100);
+    const post = env.findPost(100);
 
-        assert.equal(
-            post.status,
-            "ignored"
-        );
+    assert.equal(post.status, "ignored");
 
-        assert.equal(
-            post.ignoreReason,
-            "not-interested"
-        );
+    assert.equal(post.ignoreReason, "not-interested");
 
-        assert.ok(post.ignoredAt);
+    assert.ok(post.ignoredAt);
 
-        assert.ok(
-            env.findPost(200).folderName
-        );
+    assert.ok(env.findPost(200).folderName);
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "I command supports cancellation",
-    { timeout: TEST_TIMEOUT },
+  "I command supports cancellation",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "I",
-            REASON_PROMPT
-        );
+    await sendAndWait(app, "I", REASON_PROMPT);
 
-        await sendAndWait(
-            app,
-            "4",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "4", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "Background monitoring reactivates ignored dead-link posts",
-    { timeout: TEST_TIMEOUT },
+  "Background monitoring reactivates ignored dead-link posts",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100), createPost(200)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "I",
-            REASON_PROMPT
-        );
+    await sendAndWait(app, "I", REASON_PROMPT);
 
-        await sendAndWait(
-            app,
-            "1",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "1", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "Y", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "ignored"
-        );
+    assert.equal(env.findPost(100).status, "ignored");
 
-        assert.equal(
-            env.findPost(100).ignoreReason,
-            "dead-links"
-        );
+    assert.equal(env.findPost(100).ignoreReason, "dead-links");
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100, {
-                    links: [
-                        "https://cloudfam.io/new-file100"
-                    ]
-                }),
+    env.server.setFeed("/feed1.xml", [
+      createPost(100, {
+        links: ["https://cloudfam.io/new-file100"],
+      }),
 
-                createPost(200)
-            ]
-        );
+      createPost(200),
+    ]);
 
-        await waitUntil(
-            () =>
-                env.findPost(100).status ===
-                "pending",
+    await waitUntil(
+      () => env.findPost(100).status === "pending",
 
-            "Dead-link post reactivation"
-        );
+      "Dead-link post reactivation",
+    );
 
-        const post = env.findPost(100);
+    const post = env.findPost(100);
 
-        assert.equal(
-            post.ignoreReason,
-            null
-        );
+    assert.equal(post.ignoreReason, null);
 
-        assert.ok(
-            post.links.cloudfam.includes(
-                "https://cloudfam.io/new-file100"
-            )
-        );
+    assert.ok(post.links.cloudfam.includes("https://cloudfam.io/new-file100"));
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "I command detects new links arriving during confirmation",
-    { timeout: TEST_TIMEOUT },
+  "I command detects new links arriving during confirmation",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "I",
-            REASON_PROMPT
-        );
+    await sendAndWait(app, "I", REASON_PROMPT);
 
-        await sendAndWait(
-            app,
-            "1",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "1", CONFIRMATION_PROMPT);
 
-        const newLink =
-            "https://cloudfam.io/replacement100";
+    const newLink = "https://cloudfam.io/replacement100";
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100, {
-                    links: [newLink]
-                })
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [
+      createPost(100, {
+        links: [newLink],
+      }),
+    ]);
 
-        await waitUntil(
-            () =>
-                env.findPost(100)
-                    .allLinks.includes(newLink),
+    await waitUntil(
+      () => env.findPost(100).allLinks.includes(newLink),
 
-            "New link saved during confirmation"
-        );
+      "New link saved during confirmation",
+    );
 
-        await sendAndWait(
-            app,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "Y", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        assert.ok(
-            env.findPost(100)
-                .allLinks.includes(newLink)
-        );
+    assert.ok(env.findPost(100).allLinks.includes(newLink));
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "L command displays unknown download links",
-    { timeout: TEST_TIMEOUT },
+  "L command displays unknown download links",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        const unknownLink =
-            "https://unknown.example/file100";
+    const unknownLink = "https://unknown.example/file100";
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100, {
-                    links: [
-                        "https://cloudfam.io/file100",
-                        unknownLink
-                    ]
-                })
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [
+      createPost(100, {
+        links: ["https://cloudfam.io/file100", unknownLink],
+      }),
+    ]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        const outputPosition =
-            app.getOutput().length;
+    const outputPosition = app.getOutput().length;
 
-        await sendAndWait(
-            app,
-            "L",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "L", COMMAND_PROMPT);
 
-        const newOutput =
-            app.getOutput().slice(
-                outputPosition
-            );
+    const newOutput = app.getOutput().slice(outputPosition);
 
-        assert.ok(
-            newOutput.includes(unknownLink)
-        );
+    assert.ok(newOutput.includes(unknownLink));
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "Completed posts remain excluded after application restart",
-    { timeout: TEST_TIMEOUT },
+  "Completed posts remain excluded after application restart",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200),
-                createPost(300)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [
+      createPost(100),
+      createPost(200),
+      createPost(300),
+    ]);
 
-        const firstApp =
-            await startInteractiveApp(env);
+    const firstApp = await startInteractiveApp(env);
 
-        await sendAndWait(
-            firstApp,
-            "A",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(firstApp, "A", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            firstApp,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(firstApp, "Y", COMMAND_PROMPT);
 
-        const originalCompletedAt =
-            env.findPost(100).completedAt;
+    const originalCompletedAt = env.findPost(100).completedAt;
 
-        await quitApplication(firstApp);
+    await quitApplication(firstApp);
 
-        const secondApp =
-            await startInteractiveApp(env);
+    const secondApp = await startInteractiveApp(env);
 
-        await sendAndWait(
-            secondApp,
-            "A",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(secondApp, "A", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            secondApp,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(secondApp, "Y", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "completed"
-        );
+    assert.equal(env.findPost(100).status, "completed");
 
-        assert.equal(
-            env.findPost(100).completedAt,
-            originalCompletedAt
-        );
+    assert.equal(env.findPost(100).completedAt, originalCompletedAt);
 
-        assert.equal(
-            env.findPost(200).status,
-            "completed"
-        );
+    assert.equal(env.findPost(200).status, "completed");
 
-        assert.equal(
-            env.findPost(300).status,
-            "pending"
-        );
+    assert.equal(env.findPost(300).status, "pending");
 
-        assert.equal(
-            env.readPosts().length,
-            3
-        );
+    assert.equal(env.readPosts().length, 3);
 
-        await quitApplication(secondApp);
-    }
+    await quitApplication(secondApp);
+  },
 );
 
-
 test(
-    "Permanently ignored posts remain excluded after restart",
-    { timeout: TEST_TIMEOUT },
+  "Permanently ignored posts remain excluded after restart",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200),
-                createPost(300)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [
+      createPost(100),
+      createPost(200),
+      createPost(300),
+    ]);
 
-        const firstApp =
-            await startInteractiveApp(env);
+    const firstApp = await startInteractiveApp(env);
 
-        await sendAndWait(
-            firstApp,
-            "I",
-            REASON_PROMPT
-        );
+    await sendAndWait(firstApp, "I", REASON_PROMPT);
 
-        await sendAndWait(
-            firstApp,
-            "2",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(firstApp, "2", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            firstApp,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(firstApp, "Y", COMMAND_PROMPT);
 
-        await quitApplication(firstApp);
+    await quitApplication(firstApp);
 
-        const secondApp =
-            await startInteractiveApp(env);
+    const secondApp = await startInteractiveApp(env);
 
-        await sendAndWait(
-            secondApp,
-            "A",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(secondApp, "A", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            secondApp,
-            "Y",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(secondApp, "Y", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "ignored"
-        );
+    assert.equal(env.findPost(100).status, "ignored");
 
-        assert.equal(
-            env.findPost(200).status,
-            "completed"
-        );
+    assert.equal(env.findPost(200).status, "completed");
 
-        assert.equal(
-            env.findPost(300).status,
-            "pending"
-        );
+    assert.equal(env.findPost(300).status, "pending");
 
-        await quitApplication(secondApp);
-    }
+    await quitApplication(secondApp);
+  },
 );
 
-
 test(
-    "Q command shuts down cleanly and releases application lock",
-    { timeout: TEST_TIMEOUT },
+  "Q command shuts down cleanly and releases application lock",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        const lockFile = path.join(
-            env.tempDir,
-            "app.lock"
-        );
+    const lockFile = path.join(env.tempDir, "app.lock");
 
-        assert.ok(
-            fs.existsSync(lockFile)
-        );
+    assert.ok(fs.existsSync(lockFile));
 
-        await quitApplication(app);
+    await quitApplication(app);
 
-        assert.equal(
-            fs.existsSync(lockFile),
-            false
-        );
+    assert.equal(fs.existsSync(lockFile), false);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        assert.equal(
-            fs.existsSync(
-                path.join(
-                    env.tempDir,
-                    "posts.json.tmp"
-                )
-            ),
-            false
-        );
-    }
+    assert.equal(
+      fs.existsSync(path.join(env.tempDir, "posts.json.tmp")),
+      false,
+    );
+  },
 );
 
-
 test(
-    "Application restarts successfully after graceful shutdown",
-    { timeout: TEST_TIMEOUT },
+  "Application restarts successfully after graceful shutdown",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const firstApp =
-            await startInteractiveApp(env);
+    const firstApp = await startInteractiveApp(env);
 
-        await quitApplication(firstApp);
+    await quitApplication(firstApp);
 
-        const secondApp =
-            await startInteractiveApp(env);
+    const secondApp = await startInteractiveApp(env);
 
-        assert.equal(
-            env.readPosts().length,
-            1
-        );
+    assert.equal(env.readPosts().length, 1);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(secondApp);
+    await quitApplication(secondApp);
 
-        assert.equal(
-            fs.existsSync(
-                path.join(
-                    env.tempDir,
-                    "app.lock"
-                )
-            ),
-            false
-        );
-    }
+    assert.equal(fs.existsSync(path.join(env.tempDir, "app.lock")), false);
+  },
 );
 
-
 test(
-    "Application handles invalid commands safely",
-    { timeout: TEST_TIMEOUT },
+  "Application handles invalid commands safely",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [createPost(100)]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        const outputPosition =
-            app.getOutput().length;
+    const outputPosition = app.getOutput().length;
 
-        await sendAndWait(
-            app,
-            "XYZ",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "XYZ", COMMAND_PROMPT);
 
-        const newOutput =
-            app.getOutput().slice(
-                outputPosition
-            );
+    const newOutput = app.getOutput().slice(outputPosition);
 
-        assert.match(
-            newOutput,
-            /Invalid command/i
-        );
+    assert.match(newOutput, /Invalid command/i);
 
-        assert.equal(
-            env.findPost(100).status,
-            "pending"
-        );
+    assert.equal(env.findPost(100).status, "pending");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
 
-
 test(
-    "Application accepts lowercase commands and surrounding whitespace",
-    { timeout: TEST_TIMEOUT },
+  "Application accepts lowercase commands and surrounding whitespace",
+  { timeout: TEST_TIMEOUT },
 
-    async t => {
-        const env =
-            await createTestEnvironment(t);
+  async (t) => {
+    const env = await createTestEnvironment(t);
 
-        env.server.setFeed(
-            "/feed1.xml",
-            [
-                createPost(100),
-                createPost(200)
-            ]
-        );
+    env.server.setFeed("/feed1.xml", [createPost(100), createPost(200)]);
 
-        const app =
-            await startInteractiveApp(env);
+    const app = await startInteractiveApp(env);
 
-        await sendAndWait(
-            app,
-            "  a  ",
-            CONFIRMATION_PROMPT
-        );
+    await sendAndWait(app, "  a  ", CONFIRMATION_PROMPT);
 
-        await sendAndWait(
-            app,
-            "  y  ",
-            COMMAND_PROMPT
-        );
+    await sendAndWait(app, "  y  ", COMMAND_PROMPT);
 
-        assert.equal(
-            env.findPost(100).status,
-            "completed"
-        );
+    assert.equal(env.findPost(100).status, "completed");
 
-        await quitApplication(app);
-    }
+    await quitApplication(app);
+  },
 );
-
-
