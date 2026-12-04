@@ -9,11 +9,18 @@ const {
   getDownloadStatus,
   updateDownloadStatus,
   isAutomaticEligible,
+  createRetrySchedule,
+  reconcileDownloadProgress,
 } = require("./downloadStatus.js");
 
 const { loadManifest } = require("./downloader/downloadManifest.js");
 
 const fs = require("node:fs/promises");
+const path = require("node:path");
+const { getStagingDirectory } = require("./staging.js");
+const { loadFileManifest } = require("./fileManifest.js");
+const METADATA_DIRECTORY = path.resolve(__dirname, "../data/manifests");
+const TRANSACTION_DIRECTORY = path.resolve(__dirname, "../data/transactions");
 
 const {
   assignFolderName,
@@ -94,7 +101,9 @@ function getNextPost(posts, skippedPosts) {
 function preparePost(uniqueId) {
   const posts = loadPosts();
 
-  const post = posts.find((item) => item.uniqueId === uniqueId);
+  const post = posts.find(
+    (item) => item.uniqueId === uniqueId
+  );
 
   if (!post) {
     throw new Error("Post not found in storage");
@@ -110,7 +119,30 @@ function preparePost(uniqueId) {
     savePosts(posts);
   }
 
-    return post;
+  return post;
+}
+
+async function selectStorageLayout(post, directory) {
+  if (["legacy", "staging-v1"].includes(post.storageLayout)) {
+    return post.storageLayout;
+  }
+  let layout;
+  try {
+    const stats = await fs.lstat(directory);
+    if (!stats.isDirectory()) throw new Error("Invalid download directory");
+    layout = "legacy";
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    layout = "staging-v1";
+  }
+  const posts = loadPosts();
+  const current = posts.find(item => item.uniqueId === post.uniqueId);
+  if (!current || current.status !== "pending") {
+    throw new Error("Post no longer pending");
+  }
+  current.storageLayout = layout;
+  savePosts(posts);
+  return layout;
 }
 
 async function tryAutomaticDownload(post) {
@@ -124,6 +156,8 @@ async function tryAutomaticDownload(post) {
       failedFiles: 0,
       lastError: null,
       retryRequired: false,
+      retryMode: null,
+      nextRetryAt: null,
       attemptedLinks: [],
     });
 
@@ -135,15 +169,28 @@ async function tryAutomaticDownload(post) {
   downloadController = new AbortController();
 
   let directory = null;
+  let storageLayout = null;
+  let partialDirectory = null;
 
   let completedFiles = 0;
 
   try {
     const {
       downloadMultipart,
+      downloadWithStaging,
     } = require("./downloader/multipartDownloader.js");
 
-    directory = createDownloadFolder(post);
+    const downloadRoot = path.resolve(config.downloadDirectory);
+    directory = path.resolve(downloadRoot, post.folderName);
+    if (path.dirname(directory) !== downloadRoot) {
+      throw new Error("Invalid download folder path");
+    }
+    storageLayout = await selectStorageLayout(post, directory);
+    partialDirectory = storageLayout === "staging-v1"
+      ? getStagingDirectory(downloadRoot, post.uniqueId)
+      : directory;
+    const downloader = storageLayout === "staging-v1"
+      ? downloadWithStaging : downloadMultipart;
 
     updateDownloadStatus(post.uniqueId, {
       status: "downloading",
@@ -151,13 +198,19 @@ async function tryAutomaticDownload(post) {
       failedFiles: 0,
       lastError: null,
       retryRequired: false,
+      retryMode: null,
+      nextRetryAt: null,
       attemptedLinks: links,
       lastAttemptAt: new Date().toISOString(),
     });
 
     console.log("\nStarting automatic download...");
 
-    const result = await downloadMultipart(links, directory, {
+    const result = await downloader(links, directory, {
+      recordId: post.uniqueId,
+      downloadRoot,
+      metadataDirectory: METADATA_DIRECTORY,
+      transactionDirectory: TRANSACTION_DIRECTORY,
       signal: downloadController.signal,
 
       onProgress(progress) {
@@ -206,9 +259,14 @@ async function tryAutomaticDownload(post) {
     updateDownloadStatus(post.uniqueId, {
       status: "downloading",
       completedFiles: links.length,
+      completedBytes: result.totalBytes,
+      partialFiles: 0,
+      partialBytes: 0,
       failedFiles: 0,
       lastError: null,
       retryRequired: false,
+      retryMode: null,
+      nextRetryAt: null,
     });
 
     const completion = safelyCompleteDownload(
@@ -231,21 +289,24 @@ async function tryAutomaticDownload(post) {
   } catch (error) {
     let hasPartialFile = false;
 
-    if (directory) {
+    let reconciled = {};
+
+    if (directory && storageLayout) {
       try {
-        const manifest = await loadManifest(directory);
-
-        const expectedLinks = new Set(links.map((link) => new URL(link).href));
-
-        completedFiles = manifest.files.filter((file) =>
-          expectedLinks.has(file.sourceUrl),
-        ).length;
-
-        const entries = await fs.readdir(directory, { withFileTypes: true });
-
-        hasPartialFile = entries.some(
-          (entry) => entry.isFile() && entry.name.endsWith(".part"),
-        );
+        const manifest = storageLayout === "staging-v1"
+          ? await loadFileManifest(METADATA_DIRECTORY, post.uniqueId)
+          : await loadManifest(directory);
+        const expectedLinks = new Set(links.map(link => new URL(link).href));
+        const records = manifest.files.filter(file => expectedLinks.has(file.sourceUrl));
+        const progress = await reconcileDownloadProgress(directory, records, partialDirectory);
+        completedFiles = progress.completedFiles;
+        hasPartialFile = progress.partialFiles > 0 || progress.emptyPartialFiles > 0 || progress.unverifiablePartialFiles > 0;
+        reconciled = {
+          partialFiles: progress.partialFiles,
+          partialBytes: progress.partialBytes,
+          completedBytes: progress.completedBytes,
+          lastVerifiedAt: progress.lastVerifiedAt,
+        };
       } catch {
         console.log("Unable to reconcile download progress.");
       }
@@ -259,6 +320,28 @@ async function tryAutomaticDownload(post) {
         ? "DOWNLOAD_TIMEOUT"
         : (error.code ?? "DOWNLOAD_FAILED");
 
+    const latestPost = loadPosts().find(
+      (item) => item.uniqueId === post.uniqueId,
+    );
+
+    const previousDownload = getDownloadStatus(latestPost ?? post);
+
+    const retrySchedule = cancelled
+      ? {
+          retryRequired: true,
+          retryMode: "automatic",
+          nextRetryAt: null,
+          automaticRetryCount: previousDownload.automaticRetryCount,
+        }
+      : createRetrySchedule(
+          {
+            code: errorCode,
+            cause: error.cause,
+            retryAfterMs: error.retryAfterMs,
+          },
+          previousDownload.automaticRetryCount,
+        );
+
     updateDownloadStatus(post.uniqueId, {
       status: completedFiles > 0 || hasPartialFile ? "partial" : "failed",
 
@@ -268,10 +351,24 @@ async function tryAutomaticDownload(post) {
 
       lastError: errorCode,
 
-      retryRequired: true,
+      ...reconciled,
+      ...retrySchedule,
     });
 
     console.log("\nAutomatic download stopped:", errorCode);
+
+    if (retrySchedule.retryMode === "automatic") {
+      if (retrySchedule.nextRetryAt) {
+        console.log(
+          "Next automatic retry:",
+          new Date(retrySchedule.nextRetryAt).toLocaleString(),
+        );
+      } else {
+        console.log("Download will resume after restarting.");
+      }
+    } else {
+      console.log("Manual retry required.");
+    }
 
     return false;
   } finally {

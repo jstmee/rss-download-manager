@@ -43,7 +43,7 @@ function createTestEnvironment(t) {
 
     rssFeeds: [],
 
-    downloadDirectory: "./downloads",
+    downloadDirectory: path.join(tempDir, "downloads"),
 
     processingOrder: "oldest",
 

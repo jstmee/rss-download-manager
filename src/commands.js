@@ -109,6 +109,9 @@ function safelyCompleteDownload(
       failedFiles: 0,
       lastError: null,
       retryRequired: false,
+      retryMode: null,
+      nextRetryAt: null,
+      automaticRetryCount: 0,
     };
   }
 

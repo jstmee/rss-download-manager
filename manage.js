@@ -1,3 +1,9 @@
+const { getStagingDirectory } = require("./src/staging.js");
+
+const { loadFileManifest } = require("./src/fileManifest.js");
+
+const METADATA_DIRECTORY = path.resolve(__dirname, "data/manifests");
+
 const { acquireLock, releaseLock } = require("./src/lock.js");
 
 const { initializeStorage } = require("./src/storage.js");
@@ -391,9 +397,23 @@ async function main() {
       throw new Error("Invalid folder path.");
     }
 
-    const manifest = await loadManifest(directory);
+    const usesStaging = post.storageLayout === "staging-v1";
 
-    const progress = await reconcileDownloadProgress(directory, manifest.files);
+    const manifest = usesStaging
+      ? await loadFileManifest(METADATA_DIRECTORY, post.uniqueId)
+      : await loadManifest(directory);
+
+    const partialDirectory = usesStaging
+      ? getStagingDirectory(root, post.uniqueId)
+      : directory;
+
+    const progress = await reconcileDownloadProgress(
+      directory,
+      manifest.files,
+      partialDirectory,
+    );
+
+    console.log("Storage layout:", usesStaging ? "staging-v1" : "legacy");
 
     console.log("\n========== FILE VERIFICATION ==========");
 

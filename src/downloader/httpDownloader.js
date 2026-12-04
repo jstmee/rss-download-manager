@@ -75,7 +75,12 @@ function getContentLength(response) {
   return size;
 }
 
-async function finalizeDownload(tempPath, finalPath, metadata) {
+async function finalizeDownload(
+  tempPath,
+  finalPath,
+  metadata,
+  retainMetadata = false,
+) {
   const stats = await fsp.stat(tempPath);
 
   if (stats.size !== metadata.totalBytes) {
@@ -88,7 +93,9 @@ async function finalizeDownload(tempPath, finalPath, metadata) {
 
   await fsp.unlink(tempPath);
 
-  await removeMetadata(finalPath);
+  if (!retainMetadata) {
+    await removeMetadata(finalPath);
+  }
 
   console.log("Download completed!");
 
@@ -101,7 +108,7 @@ async function finalizeDownload(tempPath, finalPath, metadata) {
 }
 
 async function downloadFile(url, destination, options = {}) {
-  const { sourceUrl, signal } = options;
+  const { sourceUrl, signal, retainMetadata = false } = options;
 
   if (!sourceUrl) {
     throw new Error("Original source URL is required.");
@@ -245,7 +252,12 @@ async function downloadFile(url, destination, options = {}) {
     if (partialStats && initialBytes === totalBytes) {
       await response.body.cancel();
 
-      return await finalizeDownload(tempPath, finalPath, metadata);
+      return await finalizeDownload(
+        tempPath,
+        finalPath,
+        metadata,
+        retainMetadata,
+      );
     }
 
     const tracker = createProgressTracker(totalBytes, initialBytes);
@@ -279,7 +291,12 @@ async function downloadFile(url, destination, options = {}) {
 
     tracker.finish();
 
-    return await finalizeDownload(tempPath, finalPath, metadata);
+    return await finalizeDownload(
+      tempPath,
+      finalPath,
+      metadata,
+      retainMetadata,
+    );
   } catch (error) {
     console.log("\nDownload stopped. Existing partial data is preserved.");
 

@@ -74,3 +74,8 @@ regression-results.txt
 posts*.json
 posts0.json
 posts1.json
+
+# Download staging and internal storage
+/downloads-staging/
+/data/manifests/
+/data/transactions/
