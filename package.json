@@ -26,7 +26,10 @@
     "db:migrate": "node-pg-migrate",
     "db:up": "node-pg-migrate up --envPath .env",
     "db:down": "node-pg-migrate down --envPath .env",
-    "db:create": "node-pg-migrate create --migration-file-language cjs"
+    "db:create": "node-pg-migrate create --migration-file-language cjs",
+    "db:test:check": "node scripts/check-test-database.js",
+    "db:test:up": "node-pg-migrate up --envPath .env.test",
+    "db:test:preview": "node-pg-migrate up --envPath .env.test --dry-run"
   },
   "keywords": [],
   "type": "commonjs",
