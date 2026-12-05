@@ -2,13 +2,17 @@ const { getStagingDirectory } = require("./src/staging.js");
 
 const { loadFileManifest } = require("./src/fileManifest.js");
 
-const METADATA_DIRECTORY = path.resolve(__dirname, "data/manifests");
 
 const { acquireLock, releaseLock } = require("./src/lock.js");
 
 const { initializeStorage } = require("./src/storage.js");
 
 const path = require("node:path");
+
+const METADATA_DIRECTORY = path.resolve(
+  __dirname,
+  "data/manifests"
+);
 const config = require("./config.json");
 
 const { loadManifest } = require("./src/downloader/downloadManifest.js");

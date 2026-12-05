@@ -776,3 +776,14 @@ npm test
 ```
 
 Always preserve your configuration, download history and verified backups before making major application changes.
+
+
+## 21. to reset the application data
+
+```
+if exist posts.json ren posts.json posts-reset-backup.json
+if exist data\manifests ren data\manifests manifests-backup
+if exist data\transactions ren data\transactions transactions-backup
+if exist downloads-staging ren downloads-staging downloads-staging-backup
+if exist downloads ren downloads downloads-backup
+```
