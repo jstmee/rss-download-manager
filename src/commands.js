@@ -34,7 +34,11 @@ function markPostCompleted(uniqueId, method) {
   return true;
 }
 
-function safelyCompleteDownload(uniqueId, initialInspection) {
+function safelyCompleteDownload(
+  uniqueId,
+  initialInspection,
+  method = "manual",
+) {
   const posts = loadPosts();
 
   const post = posts.find((item) => item.uniqueId === uniqueId);
@@ -95,7 +99,21 @@ function safelyCompleteDownload(uniqueId, initialInspection) {
 
   post.completedAt = new Date().toISOString();
 
-  post.completionMethod = "manual";
+  post.completionMethod = method;
+
+  if (method === "automatic" && post.download) {
+    post.download = {
+      ...post.download,
+      status: "completed",
+      completedFiles: post.download.totalFiles,
+      failedFiles: 0,
+      lastError: null,
+      retryRequired: false,
+      retryMode: null,
+      nextRetryAt: null,
+      automaticRetryCount: 0,
+    };
+  }
 
   post.ignoredAt = null;
 
@@ -417,33 +435,23 @@ function handleSkip(post, skippedPosts) {
 
 // Command F
 
-
 function handleOpenFolder(post) {
-    if (!post.folderName) {
-        console.log(
-            "No download folder assigned."
-        );
-
-        return "stay";
-    }
-
-    try {
-        openDownloadFolder(post);
-
-        console.log(
-            "Opening download folder..."
-        );
-
-    } catch (error) {
-        console.log(
-            "Cannot open download folder:",
-            error.message
-        );
-    }
+  if (!post.folderName) {
+    console.log("No download folder assigned.");
 
     return "stay";
-}
+  }
 
+  try {
+    openDownloadFolder(post);
+
+    console.log("Opening download folder...");
+  } catch (error) {
+    console.log("Cannot open download folder:", error.message);
+  }
+
+  return "stay";
+}
 
 function handleShowLinks(post) {
   const posts = loadPosts();

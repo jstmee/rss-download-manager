@@ -10,7 +10,7 @@ const config = require("../config.json");
 
 const DOWNLOAD_DIR = path.resolve(__dirname, "..", config.downloadDirectory);
 
-const MAX_FOLDER_LENGTH = 150;
+const MAX_FOLDER_LENGTH = 100;
 
 // 1. Remove invalid Windows folder name characters
 
@@ -45,16 +45,41 @@ function getWebsiteCode(website) {
 
 function truncateFolderName(name, maxLength) {
   let result = "";
+  let totalBytes = 0;
 
   for (const character of name) {
-    if (result.length + character.length > maxLength) {
+    const characterBytes = Buffer.byteLength(character, "utf8");
+
+    if (totalBytes + characterBytes > maxLength) {
       break;
     }
 
     result += character;
+    totalBytes += characterBytes;
   }
 
   return result.replace(/[. ]+$/g, "");
+}
+
+function getFirstTitleWord(title) {
+  if (typeof title !== "string") {
+    return "";
+  }
+
+  const firstWord = title
+    .trim()
+    .split(/[-_\s]+/)
+    .find(Boolean);
+
+  if (!firstWord) {
+    return "";
+  }
+
+  const cleaned = firstWord
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, "")
+    .replace(/[. ]+$/g, "");
+
+  return Array.from(cleaned).slice(0, 50).join("");
 }
 
 // 4. Generate a folder name for a post
@@ -62,29 +87,29 @@ function truncateFolderName(name, maxLength) {
 function generateFolderName(post) {
   const websiteCode = getWebsiteCode(post.website);
 
-  const prefix = websiteCode + "_" + post.postId;
+  const feedCode = sanitizeFolderName(
+    post.feedCode ?? "unknown"
+  );
 
-  if (prefix.length > MAX_FOLDER_LENGTH) {
+  const prefix =
+    websiteCode + "_" + feedCode + "_" + post.postId;
+
+  if (Buffer.byteLength(prefix, "utf8") > MAX_FOLDER_LENGTH - 9) {
     throw new Error("Post folder prefix is too long");
   }
 
-  let slug = post.slug ?? "";
+  const firstWord = getFirstTitleWord(post.title);
 
-  try {
-    slug = decodeURIComponent(slug);
-  } catch {
-    // Keep the original slug if decoding fails.
-  }
-
-  if (!slug.trim()) {
+  if (!firstWord) {
     return prefix;
   }
 
-  slug = sanitizeFolderName(slug);
+  const folderName = prefix + "_" + firstWord;
 
-  const folderName = prefix + "-" + slug;
-
-  return truncateFolderName(folderName, MAX_FOLDER_LENGTH);
+  return truncateFolderName(
+    folderName,
+    MAX_FOLDER_LENGTH
+  );
 }
 
 // 5. Assign a unique folder name
@@ -400,14 +425,23 @@ function inspectDownloadFolder(post) {
 
           continue;
         }
-
+        if (
+          directory === folderPath &&
+          entry.name.toLowerCase() === ".download-manifest.json"
+        ) {
+          continue;
+        }
         result.totalFiles++;
 
         result.totalBytes += info.size;
 
         const extension = path.extname(entry.name).toLowerCase();
 
-        if (info.size === 0 || incompleteExtensions.has(extension)) {
+        if (
+          info.size === 0 ||
+          incompleteExtensions.has(extension) ||
+          entry.name.toLowerCase().endsWith(".part.json")
+        ) {
           result.incompleteFiles.push(relativePath);
         } else {
           result.completedFiles.push(relativePath);
@@ -432,6 +466,7 @@ function inspectDownloadFolder(post) {
 // Export public functions
 
 module.exports = {
+  getFirstTitleWord,
   generateFolderName,
   assignFolderName,
   getDownloadFolder,

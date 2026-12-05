@@ -18,6 +18,7 @@ node_modules/
 
 # Application lock
 /app.lock
+app.lock
 
 # Local backups
 /backups/
@@ -55,3 +56,26 @@ coverage/
 
 # Generated application releases
 /releases/
+
+# Browser authentication
+.auth/
+
+# Download testing
+test-downloads/
+
+# Credentials
+.env
+.env.*
+!.env.example
+
+test-results.txt
+regression-results.txt
+
+posts*.json
+posts0.json
+posts1.json
+
+# Download staging and internal storage
+/downloads-staging/
+/data/manifests/
+/data/transactions/

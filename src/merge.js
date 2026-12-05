@@ -99,14 +99,27 @@ function mergePosts(savedPosts, fetchedPosts) {
     const knownLinks = new Set(existingAllLinks);
 
     const newLinks = incomingAllLinks.filter((link) => !knownLinks.has(link));
+    const sourceFeeds = [
+      ...new Set([
+        ...(existing.sourceFeeds ?? []),
+        ...(post.sourceFeeds ?? []),
+      ]),
+    ];
 
+    const hasNewSourceFeeds =
+      sourceFeeds.length > (existing.sourceFeeds ?? []).length;
     const hasMissingMetadata =
       (!existing.title && Boolean(post.title)) ||
       (!existing.publishedAt && Boolean(post.publishedAt)) ||
       (!existing.description && Boolean(post.description)) ||
       (!existing.discoveredAt && Boolean(post.discoveredAt));
 
-    if (newLinks.length === 0 && !hasMissingMetadata) {
+    if (
+      newLinks.length === 0 &&
+      !hasMissingMetadata &&
+      !hasNewSourceFeeds &&
+      !(!existing.feedCode && post.feedCode)
+    ) {
       continue;
     }
 
@@ -119,6 +132,12 @@ function mergePosts(savedPosts, fetchedPosts) {
 
     const updated = {
       ...existing,
+
+      sourceFeed: existing.sourceFeed ?? post.sourceFeed,
+
+      feedCode: existing.feedCode ?? post.feedCode,
+
+      sourceFeeds,
 
       title: existing.title || post.title,
 
