@@ -20,6 +20,15 @@ const messages = Object.freeze({
     DOWNLOAD_CANCELLED: 'Download interrupted by shutdown.',
     PILOT_DOWNLOAD_FAILED: 'Unexpected staging failure; inspect retained files.'
 });
+// Job-level retries are separate from immediate HTTP retries.
+const temporaryCodes = new Set([
+    'NETWORK_ERROR', 'SERVER_ERROR', 'RATE_LIMITED', 'REQUEST_TIMEOUT',
+    'BROWSER_TIMEOUT', 'SIGNED_URL_REJECTED', 'URL_RENEWAL_EXHAUSTED',
+    'DOWNLOAD_CANCELLED', 'DISK_FULL', 'ECONNRESET', 'ECONNREFUSED',
+    'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ENETUNREACH', 'ENETDOWN',
+    'EHOSTUNREACH', 'EHOSTDOWN', 'EPIPE', 'UND_ERR_SOCKET',
+    'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'
+]);
 function describeDownloadFailure(error, { interrupted = false } = {}) {
     let code = 'PILOT_DOWNLOAD_FAILED';
     if (interrupted) code = 'DOWNLOAD_CANCELLED';
@@ -29,6 +38,6 @@ function describeDownloadFailure(error, { interrupted = false } = {}) {
     else if (typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code)) code = error.code;
     const errorMessage = Object.hasOwn(messages, code) ? messages[code] : 'Download operation failed; inspect retained files.';
     const retryAfterMs = Number.isSafeInteger(error?.retryAfterMs) && error.retryAfterMs >= 0 && error.retryAfterMs <= 2147483647 ? error.retryAfterMs : 0;
-    return { errorCode: code, errorMessage, retryAfterMs, interrupted, retryable: false };
+    return { errorCode: code, errorMessage, retryAfterMs, interrupted, retryable: temporaryCodes.has(code) };
 }
 module.exports = { describeDownloadFailure };
