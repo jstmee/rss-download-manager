@@ -1,3 +1,4 @@
+const {getEligibleAutomaticLinks,planDownloadJob}=require('../database/services/downloadJobPlanner');
 const websites = require('../database/repositories/websites');
 const feeds = require('../database/repositories/feeds');
 const hosts = require('../database/repositories/hosts');
@@ -49,7 +50,13 @@ async function execute(command,args,db,id) {
         // Serialize with job claiming and link edits; do not alter active downloads.
         const locked=await client.query(`SELECT p.id FROM posts p WHERE EXISTS (SELECT 1 FROM post_links l JOIN host_domains d ON d.domain=l.hostname WHERE l.post_id=p.id AND l.host_id IS NULL) ORDER BY p.id FOR UPDATE OF p`);
         if (!locked.rowCount) return {updated:0};
-        const result=await client.query(`UPDATE post_links l SET host_id=d.host_id,updated_at=NOW() FROM host_domains d WHERE l.hostname=d.domain AND l.host_id IS NULL AND l.post_id=ANY($1::bigint[]) AND NOT EXISTS (SELECT 1 FROM download_jobs j WHERE j.post_id=l.post_id AND j.status='downloading')`,[locked.rows.map(r=>r.id)]);
+        const previous=new Map();
+        for(const row of locked.rows) previous.set(row.id,await getEligibleAutomaticLinks(row.id,client));
+        const result=await client.query(`UPDATE post_links l SET host_id=d.host_id,updated_at=NOW() FROM host_domains d WHERE l.hostname=d.domain AND l.host_id IS NULL AND l.post_id=ANY($1::bigint[]) AND NOT EXISTS (SELECT 1 FROM download_jobs j WHERE j.post_id=l.post_id AND j.status='downloading') RETURNING l.post_id`,[locked.rows.map(r=>r.id)]);
+        for(const postId of new Set(result.rows.map(row=>row.post_id))){
+            const post=(await client.query("SELECT * FROM posts WHERE id=$1",[postId])).rows[0];
+            if(post.status==='pending') await planDownloadJob({post,previousEligibleLinks:previous.get(postId)},client);
+        }
         return {updated:result.rowCount};
     });
     throw new Error(help);

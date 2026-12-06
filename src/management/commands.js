@@ -1,3 +1,4 @@
+const eligibility = require('./eligibility');
 const catalog = require('./catalog');
 const posts = require('../database/repositories/posts');
 const jobs = require('../database/repositories/downloads');
@@ -72,8 +73,8 @@ async function execute(argv, db) {
     let result;
     if(command==='retry' && args.length===1) result=await jobs.requestJobRetry(id(args[0]),tx);
     else if(command==='ignore' && args.length===2 && args[1].trim()) result=await history.ignorePost({postId:id(args[0]),reason:args[1]},tx);
-    else if(command==='restore' && args.length===1) result=await history.restoreIgnoredPost(id(args[0]),tx);
-    else if(command==='restore-link' && args.length===1) result=await links.restoreLink(id(args[0]),tx);
+    else if(command==='restore' && args.length===1) result=await eligibility.restorePost(id(args[0]),tx);
+    else if(command==='restore-link' && args.length===1) result=await eligibility.restoreLink(id(args[0]),tx);
     else if(command==='disable-link' && args.length===1) result=await links.disableLink(id(args[0]),tx);
     else throw new Error(help);
     if(!result) throw new Error('No eligible record changed.');

@@ -90,3 +90,34 @@ test('Actual CLI help and invalid command exit codes',async()=>{
     assert.match(result.stdout,/register-folder/);
     await assert.rejects(run(process.execPath,[entry,'invalid-command'],{env:{...process.env,NODE_ENV:'test'}}),e=>e.code===1);
 });
+
+test('Restoring an ignored post assigns an eligible automatic host',()=>isolatedTest(async db=>{
+    const f=await createFixture(db);
+    await createDownloadJob({postId:f.post.id},db);
+    await execute(['ignore',f.post.id,'not-interested'],db);
+    await linkRepo.upsertPostLink({postId:f.post.id,url:`https://${f.domain}/sample`},db);
+    await execute(['restore',f.post.id],db);
+    const job=(await db.query('SELECT * FROM download_jobs WHERE post_id=$1',[f.post.id])).rows[0];
+    assert.equal(job.status,'queued'); assert.equal(job.host_id,f.host.id);
+}));
+test('Restoring a dead automatic link requeues a failed job but restoring the post alone preserves failure',()=>isolatedTest(async db=>{
+    const f=await createFixture(db);
+    const {link}=await linkRepo.upsertPostLink({postId:f.post.id,url:`https://${f.domain}/sample`},db);
+    const {job}=await createDownloadJob({postId:f.post.id,hostId:f.host.id},db);
+    await db.query("UPDATE download_jobs SET status='failed',retry_mode='manual',last_error_code='FILE_NOT_FOUND' WHERE id=$1",[job.id]);
+    await linkRepo.recordLinkFailure(link.id,{errorCode:'FILE_NOT_FOUND',errorMessage:'Synthetic',permanent:true},db);
+    await execute(['ignore',f.post.id,'dead-links'],db); await execute(['restore',f.post.id],db);
+    assert.equal((await db.query('SELECT status FROM download_jobs WHERE id=$1',[job.id])).rows[0].status,'failed');
+    await execute(['restore-link',link.id],db);
+    assert.equal((await db.query('SELECT status FROM download_jobs WHERE id=$1',[job.id])).rows[0].status,'queued');
+}));
+test('Management rejects ignore and link changes while a job owns a claim',()=>isolatedTest(async db=>{
+    const f=await createFixture(db);
+    const {link}=await linkRepo.upsertPostLink({postId:f.post.id,url:`https://${f.domain}/sample`},db);
+    const {job}=await createDownloadJob({postId:f.post.id,hostId:f.host.id},db);
+    await db.query("UPDATE download_jobs SET status='downloading',worker_id='test-worker',claim_token=$2,claimed_at=NOW(),heartbeat_at=NOW(),lease_expires_at=NOW()+interval '2 minutes' WHERE id=$1",[job.id,require('node:crypto').randomUUID()]);
+    await assert.rejects(execute(['ignore',f.post.id,'not-interested'],db),/active download/);
+    await assert.rejects(execute(['restore-link',link.id],db),/while downloading/);
+    await assert.rejects(execute(['disable-link',link.id],db),/while downloading/);
+    assert.equal((await execute(['info',f.post.id],db)).post.status,'pending');
+}));
