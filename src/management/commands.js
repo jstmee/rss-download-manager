@@ -1,3 +1,4 @@
+const collections = require('./collections');
 const eligibility = require('./eligibility');
 const catalog = require('./catalog');
 const posts = require('../database/repositories/posts');
@@ -22,7 +23,8 @@ function pagination(args) {
 }
 async function execute(argv, db) {
     const [command='help',...args] = argv;
-    if(command==='help') return help+'\n'+catalog.help;
+    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help;
+    if(collections.names.includes(command)) return collections.execute(command,args,db,id,pagination);
     if(catalog.names.includes(command)) return catalog.execute(command,args,db,id);
     if(command==='stats' && !args.length) {
         const result=await db.query(`SELECT (SELECT row_to_json(s) FROM (SELECT count(*)::text AS total,(count(*) FILTER (WHERE status='pending'))::text AS pending,(count(*) FILTER (WHERE status='completed'))::text AS completed,(count(*) FILTER (WHERE status='ignored'))::text AS ignored FROM posts) s) AS posts, COALESCE((SELECT json_agg(j) FROM (SELECT j.status,count(*)::text AS count FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE p.status='pending' GROUP BY j.status) j),'[]'::json) AS "pendingJobs"`);
