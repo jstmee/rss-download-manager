@@ -48,7 +48,10 @@
     "interrupted": "node src/management/index.js interrupted",
     "downloading": "node src/management/index.js downloading",
     "no-host": "node src/management/index.js no-host",
-    "retry-scheduled": "node src/management/index.js retry-scheduled"
+    "retry-scheduled": "node src/management/index.js retry-scheduled",
+    "db:backup": "node scripts/database-backup.js create",
+    "db:backup:list": "node scripts/database-backup.js list",
+    "db:backup:verify": "node scripts/database-backup.js verify"
   },
   "keywords": [],
   "type": "commonjs",
