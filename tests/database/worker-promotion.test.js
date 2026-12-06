@@ -199,11 +199,13 @@ async function stagedFixture() {
         const bytes = Buffer.from('synthetic worker test bytes');
         const fileName = 'fixture.zip';
         const etag = '"synthetic-etag"';
-        const source = path.join(config.stagingDirectory,fileName);
+        const relativePath = `job-${job.id}/${token}/file-${file.id}/${fileName}`;
+        const source = path.join(config.stagingDirectory,relativePath);
+        await fs.mkdir(path.dirname(source), {recursive:true});
         await fs.writeFile(source,bytes);
         await saveMetadata(source,{sourceUrl:url,fileName,totalBytes:bytes.length,etag});
         await d.updateFileProgress({...claim,fileId:file.id,downloadedBytes:bytes.length,expectedBytes:bytes.length,fileName,etag},db);
-        await s.setPartialFileLocation({...claim,fileId:file.id,storageLocationId:locations[1].id,relativePath:fileName},db);
+        await s.setPartialFileLocation({...claim,fileId:file.id,storageLocationId:locations[1].id,relativePath},db);
         await d.failDownloadJob({...claim,errorCode:'PILOT_AWAITING_PROMOTION',retryable:false},db);
         return {...f,job,file,source,bytes,locations,config,root,machineId};
     }).catch(async e=>{await fs.rm(root,{recursive:true,force:true});throw e;});
@@ -228,4 +230,85 @@ test('Truncated staged file cannot complete a post', async () => {
     await assert.rejects(promoteStagedJob(f.job.id,{config:f.config,locations:f.locations}),/Staged file mismatch/);
     assert.equal((await pool.query('SELECT status FROM posts WHERE id=$1',[f.post.id])).rows[0].status,'pending');
     assert.deepEqual(await fs.readdir(f.config.downloadDirectory),[]);
+});
+
+
+const { runStagingPilot } = require('../../src/worker/stagingPilot');
+const { runWorkerCycle } = require('../../src/worker/unifiedWorker');
+const { cleanupCompletedJob } = require('../../src/worker/stagingCleanup');
+const { recoverBeforeWork } = require('../../src/worker/recoveryCycle');
+
+function workerOptions(f) {
+    return {config:f.config, locations:f.locations, workerId:f.machineId,
+        signal:new AbortController().signal};
+}
+async function queueSecondFile(f) {
+    await withTransaction(async db => {
+        await db.query("UPDATE hosts SET code='cloudfam' WHERE id=$1",[f.host.id]);
+        await upsertPostLink({postId:f.post.id,url:`https://${f.domain}/second`,position:1},db);
+        await d.requestJobRetry(f.job.id,db);
+    });
+    // Never allow this test to claim an unrelated fixture or stale test job.
+    const other = await pool.query("SELECT id FROM download_jobs WHERE id<>$1 AND status IN ('queued','partial','failed','interrupted')",[f.job.id]);
+    assert.equal(other.rowCount,0,'Test database must not contain unrelated pending jobs');
+}
+async function fakeDownload(url,directory,{onProgress}) {
+    const fileName='second.zip', etag='"second-etag"';
+    const bytes=Buffer.from('second synthetic payload');
+    const filePath=path.join(directory,fileName);
+    await fs.writeFile(filePath,bytes);
+    await saveMetadata(filePath,{sourceUrl:url,fileName,totalBytes:bytes.length,etag});
+    await onProgress({downloadedBytes:bytes.length,totalBytes:bytes.length,fileName,etag});
+    return {filePath,fileName,size:bytes.length,etag};
+}
+
+test('Unified worker reuses staged first file, downloads second, promotes both and cleans staging', async () => {
+    const f=await stagedFixture(); await queueSecondFile(f);
+    let calls=0;
+    const result=await runWorkerCycle(workerOptions(f),{stage:opts=>runStagingPilot(opts,{download:async (...args)=>{
+        calls++; assert.match(args[0],/\/second$/); return fakeDownload(...args);
+    }})});
+    assert.equal(result.status,'completed'); assert.equal(calls,1);
+    const files=await d.listDownloadFiles(f.job.id);
+    assert.equal(files.length,2); assert.ok(files.every(x=>x.status==='completed'));
+    await cleanupCompletedJob(f.job.id,f.locations);
+    await assert.rejects(fs.stat(f.source),{code:'ENOENT'});
+    const post=(await pool.query('SELECT * FROM posts WHERE id=$1',[f.post.id])).rows[0];
+    assert.equal(post.status,'completed');
+    assert.deepEqual(await fs.readFile(path.join(f.config.downloadDirectory,post.folder_relative_path,'fixture.zip')),f.bytes);
+    assert.equal(await fs.readFile(path.join(f.config.downloadDirectory,post.folder_relative_path,'second.zip'),'utf8'),'second synthetic payload');
+    await cleanupCompletedJob(f.job.id,f.locations);
+});
+
+test('Temporary transfer failure schedules retry and subsequent claim completes without redownloading first file', async () => {
+    const f=await stagedFixture(); await queueSecondFile(f);
+    const opts=workerOptions(f);
+    const failed=await runStagingPilot(opts,{download:async()=>{throw Object.assign(new Error('synthetic outage'),{code:'NETWORK_ERROR'});}});
+    assert.equal(failed.status,'failed');
+    const job=await d.getDownloadJobById(f.job.id);
+    assert.equal(job.retry_mode,'automatic'); assert.ok(new Date(job.next_retry_at).getTime()>Date.now()+290000);
+    assert.equal((await runStagingPilot(opts,{download:fakeDownload})).status,'idle');
+    await pool.query("UPDATE download_jobs SET next_retry_at=NOW()-interval '1 second' WHERE id=$1",[f.job.id]);
+    const result=await runWorkerCycle(opts,{stage:o=>runStagingPilot(o,{download:fakeDownload})});
+    assert.equal(result.status,'completed');
+});
+
+test('Permanent transfer failure remains on manual hold', async () => {
+    const f=await stagedFixture(); await queueSecondFile(f);
+    const opts=workerOptions(f);
+    await runStagingPilot(opts,{download:async()=>{throw Object.assign(new Error('synthetic missing file'),{code:'FILE_NOT_FOUND'});}});
+    const job=await d.getDownloadJobById(f.job.id);
+    assert.equal(job.retry_mode,'manual'); assert.equal(job.next_retry_at,null);
+    assert.equal((await runStagingPilot(opts,{download:fakeDownload})).status,'idle');
+    assert.deepEqual(await fs.readFile(f.source),f.bytes);
+});
+
+test('Recovery cycle promotes persisted staging hold and cleanup is repeatable', async () => {
+    const f=await stagedFixture();
+    const result=await recoverBeforeWork(workerOptions(f));
+    assert.equal(String(result.jobId),String(f.job.id)); assert.equal(result.status,'completed');
+    await cleanupCompletedJob(f.job.id,f.locations);
+    await cleanupCompletedJob(f.job.id,f.locations);
+    await assert.rejects(fs.stat(f.source),{code:'ENOENT'});
+    assert.equal(await recoverBeforeWork(workerOptions(f)),null);
 });

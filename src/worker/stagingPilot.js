@@ -11,7 +11,7 @@ const { setPartialFileLocation } = require('../database/repositories/storage');
 const { startJobHeartbeat } = require('./heartbeat');
 const { downloadCloudfam } = require('../downloader/cloudfamDownloader');
 
-async function runStagingPilot({ config, workerId, locations, signal }) {
+async function runStagingPilot({ config, workerId, locations, signal }, { download = downloadCloudfam } = {}) {
     const staging = locations.find(row => row.purpose === 'staging');
     if (locations.length !== 2 || !staging || locations.some(row =>
         !row.enabled || row.availability_status !== 'online' ||
@@ -58,7 +58,7 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
                 await copyPartialSnapshot(recovered, directory, heartbeat.signal);
                 heartbeat.assertOwnership();
             }
-            const result = await downloadCloudfam(link.url, directory, {
+            const result = await download(link.url, directory, {
                 signal: heartbeat.signal, retainMetadata: true,
                 expectedFileName: recovered?.fileName,
                 onProgress: async progress => {
