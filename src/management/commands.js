@@ -8,7 +8,7 @@ const completion = require('../database/repositories/completion');
 const storage = require('../database/repositories/storage');
 const jobStatuses = {queued:'queued',failed:'failed',partial:'partial',interrupted:'interrupted',downloading:'downloading','no-host':'no_preferred_host'};
 const postStatuses = ['pending','completed','ignored'];
-const help = 'Commands: stats | pending | completed | ignored | queued | failed | partial | interrupted | downloading | no-host | retry-scheduled | info POST_ID | retry JOB_ID | ignore POST_ID REASON | restore POST_ID. Extra: progress JOB_ID | files POST_ID | attempts JOB_ID | history POST_ID | search TEXT | links POST_ID | unknown-links | dead-links | restore-link LINK_ID | disable-link LINK_ID. Manual: storage | register-file POST_ID STORAGE_ID RELATIVE_PATH | complete-manual POST_ID confirm. Lists accept [limit] [offset] (default 100 0).';
+const help = 'Commands: stats | pending | completed | ignored | queued | failed | partial | interrupted | downloading | no-host | retry-scheduled | info POST_ID | retry JOB_ID | ignore POST_ID REASON | restore POST_ID. Extra: progress JOB_ID | files POST_ID | attempts JOB_ID | history POST_ID | search TEXT | links POST_ID | unknown-links | dead-links | restore-link LINK_ID | disable-link LINK_ID. Manual: storage | register-file POST_ID STORAGE_ID RELATIVE_PATH | register-folder POST_ID STORAGE_ID RELATIVE_PATH | complete-manual POST_ID confirm. Lists accept [limit] [offset] (default 100 0).';
 function id(value) {
     if (!/^[1-9]\d{0,18}$/.test(value || '') || BigInt(value) > 9223372036854775807n) throw new Error('A positive database ID is required.');
     return value;
@@ -24,8 +24,8 @@ async function execute(argv, db) {
     if(command==='help') return help+'\n'+catalog.help;
     if(catalog.names.includes(command)) return catalog.execute(command,args,db,id);
     if(command==='stats' && !args.length) {
-        const result=await db.query(`SELECT j.status, count(*) AS count FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE p.status='pending' GROUP BY j.status`);
-        return {posts:await posts.countPostsByStatus(db),pendingJobs:result.rows};
+        const result=await db.query(`SELECT (SELECT row_to_json(s) FROM (SELECT count(*)::text AS total,(count(*) FILTER (WHERE status='pending'))::text AS pending,(count(*) FILTER (WHERE status='completed'))::text AS completed,(count(*) FILTER (WHERE status='ignored'))::text AS ignored FROM posts) s) AS posts, COALESCE((SELECT json_agg(j) FROM (SELECT j.status,count(*)::text AS count FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE p.status='pending' GROUP BY j.status) j),'[]'::json) AS "pendingJobs"`);
+        return result.rows[0];
     }
     if(postStatuses.includes(command)) return (await posts.listPosts({status:command,...pagination(args)},db)).map(p=>({postId:p.id,uniqueId:p.unique_id,title:p.display_title,status:p.status}));
     if(Object.hasOwn(jobStatuses,command)||command==='retry-scheduled') {
@@ -64,8 +64,9 @@ async function execute(argv, db) {
     const tx= db===require('../database/pool') ? null : db;
     if(command==='storage' && !args.length) return storage.listStorageLocations(db);
     if(command==='register-file' && args.length===3) return manual.registerManual({postId:id(args[0]),storageLocationId:id(args[1]),relativePath:args[2],machineId:process.env.WORKER_MACHINE_ID},tx);
+    if(command==='register-folder' && args.length===3) return manual.registerFolder({postId:id(args[0]),storageLocationId:id(args[1]),relativePath:args[2],machineId:process.env.WORKER_MACHINE_ID},tx);
     if(command==='complete-manual' && args.length===2 && args[1]==='confirm') {
-        const post=await completion.completeManualPost(id(args[0]),tx);
+        const post=await manual.completeVerified(id(args[0]),process.env.WORKER_MACHINE_ID,tx);
         return {id:post.id,status:post.status};
     }
     let result;

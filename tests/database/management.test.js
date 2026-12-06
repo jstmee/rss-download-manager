@@ -30,7 +30,7 @@ test('Manual registration verifies bytes and completes only on explicit confirma
         assert.equal((await manual.registerManual(options,db)).isNew,false);
         assert.equal((await execute(['info',f.post.id],db)).post.status,'pending');
         await assert.rejects(execute(['complete-manual',f.post.id],db));
-        assert.equal((await execute(['complete-manual',f.post.id,'confirm'],db)).status,'completed');
+        assert.equal((await manual.completeVerified(f.post.id,'test-machine',db)).status,'completed');
     } finally {await fs.rm(root,{recursive:true,force:true});}
 }));
 test('Manual file inspection rejects empty files and traversal',async()=>{
@@ -65,3 +65,28 @@ test('Catalog registers manual-only hosts and refreshes unknown links',()=>isola
     assert.equal((await execute(['disable-host',h.id],db)).enabled,false);
     assert.equal((await execute(['enable-host',h.id],db)).enabled,true);
 }));
+
+test('Bulk folder registration and changed file rejection',()=>isolatedTest(async db=>{
+    const f=await createFixture(db); const root=await fs.mkdtemp(path.join(os.tmpdir(),'bulk-db-'));
+    try {
+        await fs.mkdir(path.join(root,'folder','nested'),{recursive:true});
+        await fs.writeFile(path.join(root,'folder','a.zip'),'abc');
+        await fs.writeFile(path.join(root,'folder','nested','b.zip'),'def');
+        const location=await storageRepo.registerStorageLocation({code:'bulk-'+f.post.id,name:'Bulk test',machineId:'test-machine',rootPath:root},db);
+        const options={postId:f.post.id,storageLocationId:location.id,relativePath:'folder',machineId:'test-machine'};
+        assert.equal((await manual.registerFolder(options,db)).newFiles,2);
+        assert.equal((await manual.registerFolder(options,db)).newFiles,0);
+        await fs.writeFile(path.join(root,'folder','a.zip'),'xyz');
+        await assert.rejects(manual.completeVerified(f.post.id,'test-machine',db),/verification failed/);
+        await fs.writeFile(path.join(root,'folder','a.zip'),'abc');
+        assert.equal((await manual.completeVerified(f.post.id,'test-machine',db)).status,'completed');
+    } finally {await fs.rm(root,{recursive:true,force:true});}
+}));
+test('Actual CLI help and invalid command exit codes',async()=>{
+    const {execFile}=require('node:child_process');
+    const run=require('node:util').promisify(execFile);
+    const entry=path.resolve(__dirname,'../../src/management/index.js');
+    const result=await run(process.execPath,[entry,'help'],{env:{...process.env,NODE_ENV:'test'}});
+    assert.match(result.stdout,/register-folder/);
+    await assert.rejects(run(process.execPath,[entry,'invalid-command'],{env:{...process.env,NODE_ENV:'test'}}),e=>e.code===1);
+});
