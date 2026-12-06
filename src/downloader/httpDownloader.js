@@ -108,7 +108,7 @@ async function finalizeDownload(
   };
 }
 
-async function downloadFile(url, destination, options = {}) {
+async function downloadFile(url, destination, options = {}, dependencies = {}) {
   const { sourceUrl, signal, retainMetadata = false, onProgress } = options;
   const checkpoint = createProgressCheckpoint(onProgress);
 
@@ -175,7 +175,7 @@ async function downloadFile(url, destination, options = {}) {
     console.log("Existing partial data:", formatBytes(initialBytes));
   }
 
-  const httpAgent = createHttpAgent();
+  const httpAgent = (dependencies.createHttpAgent || createHttpAgent)();
 
   let response;
 

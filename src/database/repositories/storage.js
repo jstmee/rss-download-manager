@@ -582,7 +582,8 @@ async function setPartialFileLocation(
         claimToken,
         fileId,
         storageLocationId,
-        relativePath
+        relativePath,
+        previousRelativePath = null
     },
     db = null
 ) {
@@ -594,7 +595,8 @@ async function setPartialFileLocation(
                     claimToken,
                     fileId,
                     storageLocationId,
-                    relativePath
+                    relativePath,
+                    previousRelativePath
                 },
                 client
             )
@@ -614,6 +616,21 @@ async function setPartialFileLocation(
     const normalized =
         normalizeRelativePath(relativePath);
 
+    const previous = previousRelativePath === null
+        ? null : normalizeRelativePath(previousRelativePath);
+    if (previous !== null) {
+        const oldParts = previous.split('/');
+        const newParts = normalized.split('/');
+        if (oldParts.length !== 4 || newParts.length !== 4 ||
+            oldParts[0] !== `job-${jobId}` || newParts[0] !== oldParts[0] ||
+            !/^[0-9a-f-]{36}$/i.test(oldParts[1]) ||
+            newParts[1] !== String(claimToken) ||
+            oldParts[2] !== `file-${fileId}` || newParts[2] !== oldParts[2] ||
+            newParts[3] !== oldParts[3]) {
+            throw new Error('Invalid partial relocation path.');
+        }
+    }
+
     const result = await db.query(
         `
         UPDATE download_files
@@ -632,11 +649,12 @@ async function setPartialFileLocation(
           )
 
           AND (
-              partial_storage_location_id IS NULL
+              ($5::text IS NULL AND partial_storage_location_id IS NULL)
 
               OR (
                   partial_storage_location_id = $3
-                  AND partial_relative_path = $4
+                  AND (partial_relative_path = $4 AND $5::text IS NULL
+                       OR partial_relative_path = $5::text)
               )
           )
 
@@ -646,7 +664,8 @@ async function setPartialFileLocation(
             fileId,
             jobId,
             storageLocationId,
-            normalized
+            normalized,
+            previous
         ]
     );
 

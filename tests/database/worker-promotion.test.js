@@ -312,3 +312,69 @@ test('Recovery cycle promotes persisted staging hold and cleanup is repeatable',
     await assert.rejects(fs.stat(f.source),{code:'ENOENT'});
     assert.equal(await recoverBeforeWork(workerOptions(f)),null);
 });
+
+// Real TLS socket, native downloader, copied partial and actual DB checkpoints.
+test('Native HTTPS Range resume across claims completes the original bytes', {timeout:30000}, async () => {
+    const f=await stagedFixture();
+    const offset=8;
+    await fs.rename(f.source,`${f.source}.part`);
+    await fs.truncate(`${f.source}.part`,offset);
+    await withTransaction(async db=>{
+        await db.query("UPDATE hosts SET code='cloudfam' WHERE id=$1",[f.host.id]);
+        await db.query('UPDATE download_files SET downloaded_bytes=$2 WHERE id=$1',[f.file.id,offset]);
+        await d.requestJobRetry(f.job.id,db);
+    });
+    assert.equal((await pool.query("SELECT id FROM download_jobs WHERE id<>$1 AND status IN ('queued','partial','failed','interrupted')",[f.job.id])).rowCount,0);
+    const https=require('node:https');
+    const {Agent}=require('undici');
+    const {downloadFile}=require('../../src/downloader/httpDownloader');
+    const cert=await fs.readFile(path.join(__dirname,'fixtures','worker-local-cert.pem'));
+    const key=await fs.readFile(path.join(__dirname,'fixtures','worker-local-key.pem'));
+    const requests=[];
+    const server=https.createServer({cert,key},(req,res)=>{
+        requests.push({range:req.headers.range,match:req.headers['if-match']});
+        if(req.headers.range!==`bytes=${offset}-` || req.headers['if-match']!=='"synthetic-etag"') {res.writeHead(412);res.end();return;}
+        res.writeHead(206,{'Content-Length':f.bytes.length-offset,'Content-Range':`bytes ${offset}-${f.bytes.length-1}/${f.bytes.length}`,'ETag':'"synthetic-etag"'});
+        res.end(f.bytes.subarray(offset));
+    });
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    try {
+        const result=await runWorkerCycle(workerOptions(f),{stage:o=>runStagingPilot(o,{download:async (url,dir,opts)=>{ try { return await downloadFile(`https://127.0.0.1:${server.address().port}/file`,path.join(dir,'fixture.zip'),{...opts,sourceUrl:url},{createHttpAgent:()=>new Agent({connect:{ca:cert}})}); } catch(error) { console.error('Synthetic HTTPS diagnostic:', error); throw error; } }})});
+        const diagnosticJob = (await pool.query('SELECT status,last_error_code,last_error_message FROM download_jobs WHERE id=$1',[f.job.id])).rows[0];
+        assert.equal(result.status,'completed', JSON.stringify({result,job:diagnosticJob,requests}));
+        assert.deepEqual(requests,[{range:`bytes=${offset}-`,match:'"synthetic-etag"'}]);
+        const post=(await pool.query('SELECT * FROM posts WHERE id=$1',[f.post.id])).rows[0];
+        assert.deepEqual(await fs.readFile(path.join(f.config.downloadDirectory,post.folder_relative_path,'fixture.zip')),f.bytes);
+        assert.equal(String((await d.listDownloadFiles(f.job.id))[0].downloaded_bytes),String(f.bytes.length));
+        assert.equal((await fs.stat(`${f.source}.part`)).size,offset);
+    } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+});
+
+// Reproduce the durable state after a crash between hardlink and SQL commit.
+test('Expired promotion claim recovers existing hardlink and prepared journal', async()=>{
+    const f=await stagedFixture();
+    const folder='recovery-fixture';
+    const relative=`${folder}/fixture.zip`;
+    const file=(await d.listDownloadFiles(f.job.id))[0];
+    const op=await withTransaction(async db=>{
+        await db.query("UPDATE hosts SET code='cloudfam' WHERE id=$1",[f.host.id]);
+        await s.assignPostFolder({postId:f.post.id,storageLocationId:f.locations[0].id,relativePath:folder},db);
+        const op=await s.createStorageOperation({postId:f.post.id,fileId:file.id,operationType:'promote_file',sourceStorageLocationId:f.locations[1].id,sourceRelativePath:file.partial_relative_path,destinationStorageLocationId:f.locations[0].id,destinationRelativePath:relative,expectedBytes:f.bytes.length,expectedSha256:createHash('sha256').update(f.bytes).digest('hex')},db);
+        await db.query("UPDATE download_jobs SET status='downloading',retry_mode=NULL,next_retry_at=NULL,worker_id=$2,claim_token=$3,claimed_at=NOW()-interval '3 minutes',heartbeat_at=NOW()-interval '3 minutes',lease_expires_at=NOW()-interval '1 minute' WHERE id=$1",[f.job.id,f.machineId,randomUUID()]);
+        return op;
+    });
+    await fs.mkdir(path.join(f.config.downloadDirectory,folder));
+    const dest=path.join(f.config.downloadDirectory,relative);
+    await fs.link(f.source,dest);
+    const before=await fs.stat(dest,{bigint:true});
+    assert.equal(await recoverBeforeWork(workerOptions(f)),null);
+    assert.equal((await d.getDownloadJobById(f.job.id)).status,'interrupted');
+    assert.equal((await pool.query("SELECT id FROM download_jobs WHERE id<>$1 AND status IN ('queued','partial','failed','interrupted')",[f.job.id])).rowCount,0);
+    const result=await runWorkerCycle(workerOptions(f),{stage:o=>runStagingPilot(o,{download:async()=>{assert.fail('Must not redownload staged file');}})});
+    assert.equal(result.status,'completed');
+    assert.equal((await s.getStorageOperation(op.id)).status,'committed');
+    assert.equal((await fs.stat(dest,{bigint:true})).ino,before.ino);
+    assert.deepEqual(await fs.readFile(dest),f.bytes);
+    await cleanupCompletedJob(f.job.id,f.locations);
+    assert.deepEqual(await fs.readFile(dest),f.bytes);
+});

@@ -57,6 +57,10 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
             if (recovered?.partial) {
                 await copyPartialSnapshot(recovered, directory, heartbeat.signal);
                 heartbeat.assertOwnership();
+                await setPartialFileLocation({ ...claim, fileId: file.id,
+                    storageLocationId: staging.id,
+                    relativePath: `${relativeDirectory}/${recovered.fileName}`,
+                    previousRelativePath: file.partial_relative_path });
             }
             const result = await download(link.url, directory, {
                 signal: heartbeat.signal, retainMetadata: true,
