@@ -257,7 +257,6 @@ async function processFeed(feed, { config, signal }) {
         summary.existingPosts++;
       }
 
-      summary.newLinks += result.newLinks;
       if (result.reactivated) {
         summary.reactivatedPosts++;
       }

@@ -1,0 +1,89 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { withTransaction } = require('../database/transaction');
+const { claimNextDownloadJob, listDownloadFiles, ensureDownloadFile,
+    updateFileProgress, startDownloadAttempt, finishDownloadAttempt,
+    failDownloadJob } = require('../database/repositories/downloads');
+const { listAutomaticLinks } = require('../database/repositories/links');
+const { setPartialFileLocation } = require('../database/repositories/storage');
+const { startJobHeartbeat } = require('./heartbeat');
+const { downloadCloudfam } = require('../downloader/cloudfamDownloader');
+
+async function runStagingPilot({ config, workerId, locations, signal }) {
+    const staging = locations.find(row => row.purpose === 'staging');
+    if (locations.length !== 2 || !staging || locations.some(row =>
+        !row.enabled || row.availability_status !== 'online' ||
+        BigInt(row.available_bytes ?? 0) <= 0n)) {
+        throw new Error('Both storage locations must be online with free space.');
+    }
+    signal.throwIfAborted();
+    const job = await claimNextDownloadJob(workerId, { leaseSeconds: config.leaseSeconds });
+    if (!job) { console.log('No eligible download job.'); return; }
+    const claim = { jobId: job.id, claimToken: job.claim_token };
+    const heartbeat = startJobHeartbeat({ ...claim, signal,
+        intervalMs: config.heartbeatIntervalMs, leaseSeconds: config.leaseSeconds });
+    let staged = 0;
+    try {
+        heartbeat.assertOwnership();
+        // Until recovery is integrated, never overwrite an earlier attempt.
+        if ((await listDownloadFiles(job.id)).length) {
+            throw Object.assign(new Error('Existing file records require recovery.'), { code: 'PILOT_RECOVERY_REQUIRED' });
+        }
+        const links = (await listAutomaticLinks(job.post_id)).filter(link => String(link.host_id) === String(job.host_id));
+        if (!links.length || links.some(link => link.host_code !== 'cloudfam')) {
+            throw Object.assign(new Error('No supported Cloudfam links for this job.'), { code: 'PILOT_UNSUPPORTED_HOST' });
+        }
+        console.log(`Claimed job ${job.id}; ${links.length} link(s).`);
+        for (const link of links) {
+            heartbeat.assertOwnership();
+            const { file, attempt } = await withTransaction(async db => {
+                const file = await ensureDownloadFile({ ...claim, postLinkId: link.id }, db);
+                const attempt = await startDownloadAttempt({ ...claim, fileId: file.id }, db);
+                return { file, attempt };
+            });
+            // Separate directories fence filesystem writes from future claims.
+            const relativeDirectory = `job-${job.id}/${job.claim_token}/file-${file.id}`;
+            const directory = path.join(staging.root_path, relativeDirectory);
+            await fs.mkdir(directory, { recursive: true });
+            const result = await downloadCloudfam(link.url, directory, {
+                signal: heartbeat.signal, retainMetadata: true
+            });
+            heartbeat.assertOwnership();
+            const stat = await fs.lstat(result.filePath);
+            if (!stat.isFile() || stat.size !== result.size || stat.size <= 0 ||
+                path.resolve(result.filePath) !== path.resolve(directory, result.fileName) ||
+                path.basename(result.fileName) !== result.fileName) {
+                throw Object.assign(new Error('Invalid staged file.'), { code: 'PILOT_INVALID_FILE' });
+            }
+            await withTransaction(async db => {
+                await updateFileProgress({ ...claim, fileId: file.id,
+                    downloadedBytes: result.size, expectedBytes: result.size,
+                    fileName: result.fileName, etag: result.etag }, db);
+                await setPartialFileLocation({ ...claim, fileId: file.id,
+                    storageLocationId: staging.id,
+                    relativePath: `${relativeDirectory}/${result.fileName}` }, db);
+                await finishDownloadAttempt({ ...claim, attemptId: attempt.id,
+                    status: 'succeeded', bytesAfter: result.size }, db);
+            });
+            staged++;
+            console.log(`Staged file ${file.id}: ${result.size} bytes.`);
+        }
+        await failDownloadJob({ ...claim, errorCode: 'PILOT_AWAITING_PROMOTION',
+            errorMessage: 'Staging pilot finished; final promotion not implemented.', retryable: false });
+        console.log(`Staged ${staged} file(s). Job held for promotion; post remains pending.`);
+    } catch (error) {
+        // Do not publish signed URLs or arbitrary browser error messages.
+        const code = signal.aborted ? 'DOWNLOAD_CANCELLED' :
+            typeof error.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code) ? error.code : 'PILOT_DOWNLOAD_FAILED';
+        if (!heartbeat.getError()) {
+            await failDownloadJob({ ...claim, errorCode: code,
+                errorMessage: 'Staging pilot stopped; inspect retained staging files.',
+                retryable: false, interrupted: signal.aborted });
+        }
+        console.error(`Pilot stopped: ${code}; ${staged} file(s) recorded.`);
+        if (!signal.aborted) process.exitCode = 1;
+    } finally {
+        await heartbeat.stop();
+    }
+}
+module.exports = { runStagingPilot };

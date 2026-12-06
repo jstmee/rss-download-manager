@@ -36,7 +36,10 @@
     "test:db:rss": "node --test --test-concurrency=1 tests/database/rss-monitor.test.js",
     "db:seed": "node scripts/seed-database.js",
     "rss:test-server": "node scripts/test-rss-server.js",
-    "db:migrate-domain": "node scripts/migrate-domain.js"
+    "db:migrate-domain": "node scripts/migrate-domain.js",
+    "worker:start": "node src/worker/index.js",
+    "worker:stage": "node src/worker/index.js --stage-one",
+    "worker:promote": "node src/worker/promotePilot.js"
   },
   "keywords": [],
   "type": "commonjs",
