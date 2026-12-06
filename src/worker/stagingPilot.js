@@ -1,3 +1,4 @@
+const { describeDownloadFailure } = require('./downloadFailure');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { withTransaction } = require('../database/transaction');
@@ -73,16 +74,12 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
         console.log(`Staged ${staged} file(s). Job held for promotion; post remains pending.`);
         return { status: "staged", jobId: job.id };
     } catch (error) {
-        // Do not publish signed URLs or arbitrary browser error messages.
-        const code = signal.aborted ? 'DOWNLOAD_CANCELLED' :
-            typeof error.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code) ? error.code : 'PILOT_DOWNLOAD_FAILED';
+        const failure = describeDownloadFailure(error, { interrupted: signal.aborted });
         if (!heartbeat.getError()) {
-            await failDownloadJob({ ...claim, errorCode: code,
-                errorMessage: 'Staging pilot stopped; inspect retained staging files.',
-                retryable: false, interrupted: signal.aborted });
+            await failDownloadJob({ ...claim, ...failure });
         }
-        console.error(`Pilot stopped: ${code}; ${staged} file(s) recorded.`);
-        return { status: "failed", jobId: job.id, code };
+        console.error(`Pilot stopped: ${failure.errorCode}: ${failure.errorMessage} (${staged} file(s) recorded).`);
+        return { status: "failed", jobId: job.id, code: failure.errorCode };
     } finally {
         await heartbeat.stop();
     }
