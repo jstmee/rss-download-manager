@@ -42,16 +42,17 @@ async function claimPilot(id, config) {
         return (await db.query(`UPDATE download_jobs SET status='downloading', worker_id=$2, claim_token=$3, claimed_at=clock_timestamp(), heartbeat_at=clock_timestamp(), lease_expires_at=clock_timestamp()+$4::integer*interval '1 second', retry_mode=NULL,next_retry_at=NULL,updated_at=NOW() WHERE id=$1 RETURNING *`, [id,config.machineId+'-promotion-'+randomUUID(),randomUUID(),config.leaseSeconds])).rows[0];
     });
 }
-async function main() {
-    const id = process.argv[2];
+async function promoteStagedJob(id, { config = loadWorkerConfig(), locations: suppliedLocations } = {}) {
+    id = String(id);
     if (!/^[1-9][0-9]*$/.test(id || '')) throw new Error('Provide a staged job ID');
     const controller = new AbortController();
     const stop = () => controller.abort();
     process.on('SIGINT',stop); process.on('SIGTERM',stop);
     let heartbeat, claim;
     try {
-        const config = loadWorkerConfig();
-        const locations = await initializeStorage(config);
+        const current = (await pool.query("SELECT j.status AS job_status, p.status AS post_status FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE j.id=$1", [id])).rows[0];
+        if (current?.job_status === "completed" && current.post_status === "completed") return { status: "already_completed" };
+        const locations = suppliedLocations || await initializeStorage(config);
         if (locations.some(l=>!l.enabled || l.availability_status!=='online')) throw new Error('Storage offline');
         const staging = locations.find(l=>l.purpose==='staging');
         const downloads = locations.find(l=>l.purpose==='downloads');
@@ -114,6 +115,7 @@ async function main() {
         }
         await completeAutomaticJob(claim);
         console.log(`Job ${id} and post ${job.post_id} completed.`);
+        return { status: "completed" };
     } catch(error) {
         if(claim && !heartbeat?.getError()) await failDownloadJob({...claim,errorCode:'PILOT_PROMOTION_FAILED',errorMessage:'Promotion stopped; staged files retained.',retryable:false}).catch(()=>{});
         throw error;
@@ -122,4 +124,9 @@ async function main() {
         process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);
     }
 }
-main().catch(e=>{console.error('Promotion stopped:',e.code||e.message);process.exitCode=1;}).finally(()=>pool.end());
+if (require.main === module) {
+    promoteStagedJob(process.argv[2]).then(result => {
+        if (result.status === 'already_completed') console.log('Job already completed.');
+    }).catch(e=>{console.error('Promotion stopped:',e.code||e.message);process.exitCode=1;}).finally(()=>pool.end());
+}
+module.exports = { promoteStagedJob };
