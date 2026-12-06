@@ -1,3 +1,4 @@
+const catalog = require('./catalog');
 const posts = require('../database/repositories/posts');
 const jobs = require('../database/repositories/downloads');
 const history = require('../database/repositories/history');
@@ -20,7 +21,8 @@ function pagination(args) {
 }
 async function execute(argv, db) {
     const [command='help',...args] = argv;
-    if(command==='help') return help;
+    if(command==='help') return help+'\n'+catalog.help;
+    if(catalog.names.includes(command)) return catalog.execute(command,args,db,id);
     if(command==='stats' && !args.length) {
         const result=await db.query(`SELECT j.status, count(*) AS count FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE p.status='pending' GROUP BY j.status`);
         return {posts:await posts.countPostsByStatus(db),pendingJobs:result.rows};

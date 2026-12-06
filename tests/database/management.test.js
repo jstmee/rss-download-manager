@@ -38,3 +38,30 @@ test('Manual file inspection rejects empty files and traversal',async()=>{
     try {await fs.writeFile(path.join(root,'empty.zip'),''); await assert.rejects(manual.inspectFile(root,'empty.zip')); await assert.rejects(manual.inspectFile(root,'../outside.zip'));}
     finally {await fs.rm(root,{recursive:true,force:true});}
 });
+test('Catalog creates website and feed without replacing existing identities',()=>isolatedTest(async db=>{
+    const suffix=require('node:crypto').randomBytes(5).toString('hex');
+    const domain=`site-${suffix}.example`;
+    const w=await execute(['add-website','w-'+suffix,'Synthetic website',domain],db);
+    assert.equal(w.primary_domain,domain);
+    const f=await execute(['add-feed',w.id,'news',`https://${domain}/rss`,'60'],db);
+    assert.equal(f.check_interval_seconds,60);
+    assert.ok((await execute(['websites'],db)).some(x=>x.id===w.id));
+    assert.ok((await execute(['feeds'],db)).some(x=>x.id===f.id));
+    assert.equal((await execute(['disable-feed',f.id],db)).enabled,false);
+    assert.equal((await execute(['enable-feed',f.id],db)).enabled,true);
+    await assert.rejects(execute(['add-feed',w.id,'other','https://wrong.example/rss'],db),/primary domain/);
+}));
+test('Catalog registers manual-only hosts and refreshes unknown links',()=>isolatedTest(async db=>{
+    const f=await createFixture(db);
+    const suffix=require('node:crypto').randomBytes(5).toString('hex');
+    const domain=`host-${suffix}.example`;
+    const {link}=await linkRepo.upsertPostLink({postId:f.post.id,url:`https://${domain}/sample`},db);
+    const h=await execute(['add-host','h-'+suffix,'Synthetic host'],db);
+    assert.equal(h.automatic_download_enabled,false);
+    await execute(['add-domain',h.id,domain],db);
+    assert.ok((await execute(['refresh-hosts'],db)).updated>=1);
+    assert.equal((await linkRepo.getLinkById(link.id,db)).host_id,h.id);
+    assert.ok((await execute(['hosts'],db)).some(x=>x.id===h.id));
+    assert.equal((await execute(['disable-host',h.id],db)).enabled,false);
+    assert.equal((await execute(['enable-host',h.id],db)).enabled,true);
+}));
