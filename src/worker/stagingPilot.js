@@ -18,7 +18,7 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
     }
     signal.throwIfAborted();
     const job = await claimNextDownloadJob(workerId, { leaseSeconds: config.leaseSeconds });
-    if (!job) { console.log('No eligible download job.'); return; }
+    if (!job) { console.log('No eligible download job.'); return { status: 'idle' }; }
     const claim = { jobId: job.id, claimToken: job.claim_token };
     const heartbeat = startJobHeartbeat({ ...claim, signal,
         intervalMs: config.heartbeatIntervalMs, leaseSeconds: config.leaseSeconds });
@@ -71,6 +71,7 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
         await failDownloadJob({ ...claim, errorCode: 'PILOT_AWAITING_PROMOTION',
             errorMessage: 'Staging pilot finished; final promotion not implemented.', retryable: false });
         console.log(`Staged ${staged} file(s). Job held for promotion; post remains pending.`);
+        return { status: "staged", jobId: job.id };
     } catch (error) {
         // Do not publish signed URLs or arbitrary browser error messages.
         const code = signal.aborted ? 'DOWNLOAD_CANCELLED' :
@@ -81,7 +82,7 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
                 retryable: false, interrupted: signal.aborted });
         }
         console.error(`Pilot stopped: ${code}; ${staged} file(s) recorded.`);
-        if (!signal.aborted) process.exitCode = 1;
+        return { status: "failed", jobId: job.id, code };
     } finally {
         await heartbeat.stop();
     }

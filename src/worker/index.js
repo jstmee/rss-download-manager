@@ -1,6 +1,7 @@
 const pool = require("../database/pool");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: sleep } = require("node:timers/promises");
+const { runWorkerCycle, runWorkerLoop } = require("./unifiedWorker");
 const { runStagingPilot } = require("./stagingPilot");
 const { loadWorkerConfig } = require("./config");
 const { initializeStorage, refreshStorage } = require("./storageRegistry");
@@ -16,7 +17,25 @@ async function main() {
         console.log(`Download worker: ${workerId}`);
         let locations = await initializeStorage(config);
         if (process.argv.includes("--stage-one")) {
-            await runStagingPilot({ config, workerId, locations, signal: controller.signal });
+            const result = await runStagingPilot({ config, workerId, locations, signal: controller.signal });
+            if (result.status === "failed" && !controller.signal.aborted) process.exitCode = 1;
+            return;
+        }
+        if (process.argv.includes("--unified-one") || process.argv.includes("--unified-loop")) {
+            const client = await pool.connect();
+            let locked = false;
+            try {
+                locked = (await client.query("SELECT pg_try_advisory_lock(73001,2) AS locked")).rows[0].locked;
+                if (!locked) throw new Error("Another unified worker is running");
+                const options = { config, workerId, locations, signal: controller.signal };
+                if (process.argv.includes("--unified-one")) {
+                    const result = await runWorkerCycle(options);
+                    if (result.status === "failed") process.exitCode = 1;
+                } else await runWorkerLoop(options);
+            } finally {
+                // Discard the dedicated session to release its advisory lock.
+                client.release(true);
+            }
             return;
         }
         console.log("Foundation mode: no download jobs will be claimed.");

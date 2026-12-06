@@ -39,7 +39,9 @@
     "db:migrate-domain": "node scripts/migrate-domain.js",
     "worker:start": "node src/worker/index.js",
     "worker:stage": "node src/worker/index.js --stage-one",
-    "worker:promote": "node src/worker/promotePilot.js"
+    "worker:promote": "node src/worker/promotePilot.js",
+    "worker:once": "node src/worker/index.js --unified-one",
+    "worker:run": "node src/worker/index.js --unified-loop"
   },
   "keywords": [],
   "type": "commonjs",

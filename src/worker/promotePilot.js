@@ -42,7 +42,7 @@ async function claimPilot(id, config) {
         return (await db.query(`UPDATE download_jobs SET status='downloading', worker_id=$2, claim_token=$3, claimed_at=clock_timestamp(), heartbeat_at=clock_timestamp(), lease_expires_at=clock_timestamp()+$4::integer*interval '1 second', retry_mode=NULL,next_retry_at=NULL,updated_at=NOW() WHERE id=$1 RETURNING *`, [id,config.machineId+'-promotion-'+randomUUID(),randomUUID(),config.leaseSeconds])).rows[0];
     });
 }
-async function promoteStagedJob(id, { config = loadWorkerConfig(), locations: suppliedLocations } = {}) {
+async function promoteStagedJob(id, { config = loadWorkerConfig(), locations: suppliedLocations, signal } = {}) {
     id = String(id);
     if (!/^[1-9][0-9]*$/.test(id || '')) throw new Error('Provide a staged job ID');
     const controller = new AbortController();
@@ -56,9 +56,10 @@ async function promoteStagedJob(id, { config = loadWorkerConfig(), locations: su
         if (locations.some(l=>!l.enabled || l.availability_status!=='online')) throw new Error('Storage offline');
         const staging = locations.find(l=>l.purpose==='staging');
         const downloads = locations.find(l=>l.purpose==='downloads');
+        signal?.throwIfAborted();
         const job = await claimPilot(id,config);
         claim = {jobId:job.id,claimToken:job.claim_token};
-        heartbeat = startJobHeartbeat({...claim,signal:controller.signal,intervalMs:config.heartbeatIntervalMs,leaseSeconds:config.leaseSeconds});
+        heartbeat = startJobHeartbeat({...claim,signal:signal ? AbortSignal.any([signal,controller.signal]) : controller.signal,intervalMs:config.heartbeatIntervalMs,leaseSeconds:config.leaseSeconds});
         const files = await listDownloadFiles(id);
         if (!files.length) throw new Error('No staged files');
         const post = (await pool.query('SELECT p.*,w.code AS website_code,f.code AS feed_code FROM posts p JOIN websites w ON w.id=p.website_id JOIN feeds f ON f.id=p.canonical_feed_id WHERE p.id=$1',[job.post_id])).rows[0];
