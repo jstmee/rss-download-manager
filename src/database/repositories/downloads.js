@@ -1,7 +1,8 @@
 const pool = require("../pool");
 
 const {
-    withTransaction
+    withTransaction,
+    withRetryableTransaction
 } = require("../transaction");
 
 const {
@@ -270,7 +271,7 @@ async function claimNextDownloadJob(
     {
         leaseSeconds = DEFAULT_LEASE_SECONDS
     } = {},
-    db = pool
+    db = null
 ) {
     if (
         typeof workerId !== "string" ||
@@ -283,83 +284,163 @@ async function claimNextDownloadJob(
 
     validateLeaseSeconds(leaseSeconds);
 
+    if (!db) {
+        return withRetryableTransaction(
+            client => claimNextDownloadJob(
+                workerId,
+                { leaseSeconds },
+                client
+            )
+        );
+    }
+
+    const candidate = await db.query(
+        `
+        SELECT
+            dj.id AS job_id,
+            p.id AS post_id
+
+        FROM download_jobs AS dj
+
+        JOIN posts AS p
+            ON p.id = dj.post_id
+
+        JOIN hosts AS h
+            ON h.id = dj.host_id
+
+        WHERE p.status = 'pending'
+
+          AND h.enabled = TRUE
+
+          AND h.automatic_download_enabled = TRUE
+
+          AND (
+              dj.status = 'queued'
+
+              OR (
+                  dj.status IN (
+                      'partial',
+                      'failed',
+                      'interrupted'
+                  )
+
+                  AND dj.retry_mode = 'automatic'
+
+                  AND (
+                      dj.next_retry_at IS NULL
+
+                      OR dj.next_retry_at
+                          <= clock_timestamp()
+                  )
+              )
+          )
+
+        ORDER BY
+            dj.priority ASC,
+            p.published_at ASC NULLS LAST,
+            dj.id ASC
+
+        LIMIT 1
+
+        FOR UPDATE OF p SKIP LOCKED
+        `
+    );
+
+    if (candidate.rowCount === 0) {
+        return null;
+    }
+
+    const jobId = candidate.rows[0].job_id;
+
+    const lockedJob = await db.query(
+        `
+        SELECT id
+
+        FROM download_jobs
+
+        WHERE id = $1
+
+        FOR UPDATE SKIP LOCKED
+        `,
+        [jobId]
+    );
+
+    if (lockedJob.rowCount === 0) {
+        return null;
+    }
+
     const claimToken = randomUUID();
 
     const result = await db.query(
         `
-        WITH candidate AS (
-            SELECT dj.id
-
-            FROM download_jobs AS dj
-
-            JOIN posts AS p
-                ON p.id = dj.post_id
-
-            JOIN hosts AS h
-                ON h.id = dj.host_id
-
-            WHERE p.status = 'pending'
-              AND h.enabled = TRUE
-              AND h.automatic_download_enabled = TRUE
-
-              AND (
-                  dj.status = 'queued'
-
-                  OR (
-                      dj.status IN (
-                          'partial',
-                          'failed',
-                          'interrupted'
-                      )
-
-                      AND dj.retry_mode = 'automatic'
-
-                      AND (
-                          dj.next_retry_at IS NULL
-                          OR dj.next_retry_at <= NOW()
-                      )
-                  )
-              )
-
-            ORDER BY
-                dj.priority ASC,
-                p.published_at ASC NULLS LAST,
-                dj.id ASC
-
-            LIMIT 1
-
-            FOR UPDATE OF dj SKIP LOCKED
+        WITH claim_time AS MATERIALIZED (
+            SELECT clock_timestamp() AS ts
         )
 
         UPDATE download_jobs AS dj
 
         SET
             status = 'downloading',
-            worker_id = $1,
-            claim_token = $2,
-            claimed_at = NOW(),
-            heartbeat_at = NOW(),
+
+            worker_id = $2,
+            claim_token = $3,
+
+            claimed_at = ct.ts,
+            heartbeat_at = ct.ts,
 
             lease_expires_at =
-                NOW() + $3 * INTERVAL '1 second',
+                ct.ts +
+                $4::INTEGER * INTERVAL '1 second',
 
             started_at = COALESCE(
                 dj.started_at,
-                NOW()
+                ct.ts
             ),
 
             retry_mode = NULL,
             next_retry_at = NULL,
-            updated_at = NOW()
 
-        FROM candidate
+            updated_at = ct.ts
 
-        WHERE dj.id = candidate.id
+        FROM
+            posts AS p,
+            hosts AS h,
+            claim_time AS ct
+
+        WHERE dj.id = $1
+
+          AND p.id = dj.post_id
+          AND p.status = 'pending'
+
+          AND h.id = dj.host_id
+          AND h.enabled = TRUE
+          AND h.automatic_download_enabled = TRUE
+
+          AND (
+              dj.status = 'queued'
+
+              OR (
+                  dj.status IN (
+                      'partial',
+                      'failed',
+                      'interrupted'
+                  )
+
+                  AND dj.retry_mode = 'automatic'
+
+                  AND (
+                      dj.next_retry_at IS NULL
+
+                      OR dj.next_retry_at <= ct.ts
+                  )
+              )
+          )
 
         RETURNING dj.*
         `,
         [
-            workerId,
+            jobId,
+            workerId.trim(),
             claimToken,
             leaseSeconds
         ]
@@ -373,28 +454,64 @@ async function renewJobLease(
     jobId,
     claimToken,
     leaseSeconds = DEFAULT_LEASE_SECONDS,
-    db = pool
+    db = null
 ) {
     validateLeaseSeconds(leaseSeconds);
 
-    const result = await db.query(
+    if (!db) {
+        return withTransaction(
+            client => renewJobLease(
+                jobId,
+                claimToken,
+                leaseSeconds,
+                client
+            )
+        );
+    }
+
+    const locked = await db.query(
         `
-        UPDATE download_jobs
-
-        SET
-            heartbeat_at = NOW(),
-
-            lease_expires_at =
-                NOW() + $3 * INTERVAL '1 second',
-
-            updated_at = NOW()
+        SELECT id
+        FROM download_jobs
 
         WHERE id = $1
           AND claim_token = $2
           AND status = 'downloading'
-          AND lease_expires_at > NOW()
 
-        RETURNING *
+        FOR UPDATE
+        `,
+        [jobId, claimToken]
+    );
+
+    if (locked.rowCount !== 1) {
+        return null;
+    }
+
+    const result = await db.query(
+        `
+        WITH heartbeat_time AS MATERIALIZED (
+            SELECT clock_timestamp() AS ts
+        )
+
+        UPDATE download_jobs AS dj
+
+        SET
+            heartbeat_at = ht.ts,
+
+            lease_expires_at =
+                ht.ts +
+                $3::INTEGER * INTERVAL '1 second',
+
+            updated_at = ht.ts
+
+        FROM heartbeat_time AS ht
+
+        WHERE dj.id = $1
+          AND dj.claim_token = $2
+          AND dj.status = 'downloading'
+          AND dj.lease_expires_at > ht.ts
+
+        RETURNING dj.*
         `,
         [
             jobId,
@@ -406,42 +523,59 @@ async function renewJobLease(
     return result.rows[0] || null;
 }
 
-
 async function requireActiveClaim(
     jobId,
     claimToken,
     db
 ) {
-    const result = await db.query(
+    if (!db || db === pool) {
+        throw new Error(
+            "An active transaction client is required."
+        );
+    }
+
+    const locked = await db.query(
         `
         SELECT *
-
         FROM download_jobs
 
         WHERE id = $1
           AND claim_token = $2
           AND status = 'downloading'
-          AND lease_expires_at > NOW()
 
         FOR UPDATE
         `,
-        [
-            jobId,
-            claimToken
-        ]
+        [jobId, claimToken]
     );
 
-    if (result.rowCount !== 1) {
-        const error = new Error(
-            "Download job claim is no longer valid."
+    if (locked.rowCount === 1) {
+        const result = await db.query(
+            `
+            SELECT *
+
+            FROM download_jobs
+
+            WHERE id = $1
+              AND claim_token = $2
+              AND status = 'downloading'
+              AND lease_expires_at >
+                  clock_timestamp()
+            `,
+            [jobId, claimToken]
         );
 
-        error.code = "DOWNLOAD_CLAIM_LOST";
-
-        throw error;
+        if (result.rowCount === 1) {
+            return result.rows[0];
+        }
     }
 
-    return result.rows[0];
+    const error = new Error(
+        "Download worker no longer owns this job."
+    );
+
+    error.code = "DOWNLOAD_CLAIM_LOST";
+
+    throw error;
 }
 
 
@@ -1025,32 +1159,67 @@ async function failDownloadJob(
 
 async function requestJobRetry(
     jobId,
-    db = pool
+    db = null
 ) {
-    const result = await db.query(
-        `
-        UPDATE download_jobs AS dj
+    if (!db) {
+        return withRetryableTransaction(
+            client => requestJobRetry(
+                jobId,
+                client
+            )
+        );
+    }
 
-        SET
-            status = 'queued',
-            retry_mode = NULL,
-            next_retry_at = NULL,
-            updated_at = NOW()
+    const postResult = await db.query(
+        `
+        SELECT p.id, p.status
 
         FROM posts AS p
 
-        WHERE dj.id = $1
-          AND p.id = dj.post_id
-          AND p.status = 'pending'
-          AND dj.host_id IS NOT NULL
+        JOIN download_jobs AS dj
+            ON dj.post_id = p.id
 
-          AND dj.status IN (
+        WHERE dj.id = $1
+
+        FOR UPDATE OF p
+        `,
+        [jobId]
+    );
+
+    if (postResult.rowCount !== 1) {
+        return null;
+    }
+
+    if (postResult.rows[0].status !== "pending") {
+        return null;
+    }
+
+    const result = await db.query(
+        `
+        UPDATE download_jobs
+
+        SET
+            status = 'queued',
+
+            retry_mode = NULL,
+            next_retry_at = NULL,
+
+            last_error_code = NULL,
+            last_error_message = NULL,
+
+            updated_at = clock_timestamp()
+
+        WHERE id = $1
+
+          AND host_id IS NOT NULL
+
+          AND status IN (
               'failed',
               'partial',
               'interrupted'
           )
 
-        RETURNING dj.*
+        RETURNING *
         `,
         [jobId]
     );
@@ -1059,29 +1228,55 @@ async function requestJobRetry(
 }
 
 
-async function recoverExpiredJobs(
-    db = null
-) {
+async function recoverExpiredJobs(db = null) {
     if (!db) {
-        return withTransaction(
+        return withRetryableTransaction(
             client => recoverExpiredJobs(client)
         );
     }
 
-    const result = await db.query(
+    const candidates = await db.query(
+        `
+        SELECT dj.id
+
+        FROM download_jobs AS dj
+
+        WHERE dj.status = 'downloading'
+
+          AND dj.lease_expires_at
+              <= clock_timestamp()
+
+        ORDER BY dj.id ASC
+
+        LIMIT 100
+
+        FOR UPDATE OF dj SKIP LOCKED
+        `
+    );
+
+    if (candidates.rowCount === 0) {
+        return [];
+    }
+
+    const jobIds = candidates.rows.map(
+        job => job.id
+    );
+
+    const recovered = await db.query(
         `
         UPDATE download_jobs
 
         SET
             status = 'interrupted',
-            retry_mode = 'automatic',
-            next_retry_at = NOW(),
 
-            last_error_code =
-                'WORKER_LEASE_EXPIRED',
+            retry_mode = 'automatic',
+
+            next_retry_at = clock_timestamp(),
+
+            last_error_code = 'WORKER_LEASE_EXPIRED',
 
             last_error_message =
-                'Download worker lease expired',
+                'Download worker lease expired.',
 
             worker_id = NULL,
             claim_token = NULL,
@@ -1089,22 +1284,25 @@ async function recoverExpiredJobs(
             heartbeat_at = NULL,
             lease_expires_at = NULL,
 
-            updated_at = NOW()
+            updated_at = clock_timestamp()
 
-        WHERE status = 'downloading'
-          AND lease_expires_at <= NOW()
+        WHERE id = ANY($1::BIGINT[])
+
+          AND status = 'downloading'
+
+          AND lease_expires_at
+              <= clock_timestamp()
 
         RETURNING *
-        `
+        `,
+        [jobIds]
     );
 
-    const jobs = result.rows;
-
-    if (jobs.length === 0) {
+    if (recovered.rowCount === 0) {
         return [];
     }
 
-    const jobIds = jobs.map(
+    const recoveredIds = recovered.rows.map(
         job => job.id
     );
 
@@ -1114,14 +1312,19 @@ async function recoverExpiredJobs(
 
         SET
             status = 'interrupted',
-            last_error_code =
-                'WORKER_LEASE_EXPIRED',
-            updated_at = NOW()
+
+            last_error_code = 'WORKER_LEASE_EXPIRED',
+
+            last_error_message =
+                'Download interrupted by worker lease expiration.',
+
+            updated_at = clock_timestamp()
 
         WHERE job_id = ANY($1::BIGINT[])
+
           AND status = 'downloading'
         `,
-        [jobIds]
+        [recoveredIds]
     );
 
     await db.query(
@@ -1130,18 +1333,24 @@ async function recoverExpiredJobs(
 
         SET
             status = 'interrupted',
-            error_code =
-                'WORKER_LEASE_EXPIRED',
+
+            error_code = 'WORKER_LEASE_EXPIRED',
+
+            error_message =
+                'Worker stopped renewing its lease.',
+
             retryable = TRUE,
-            finished_at = NOW()
+
+            finished_at = clock_timestamp()
 
         WHERE job_id = ANY($1::BIGINT[])
+
           AND status = 'running'
         `,
-        [jobIds]
+        [recoveredIds]
     );
 
-    return jobs;
+    return recovered.rows;
 }
 
 

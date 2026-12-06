@@ -50,6 +50,90 @@ function normalizeLink(url) {
     };
 }
 
+async function lockLinkForManagement(
+    linkId,
+    db
+) {
+    const postResult = await db.query(
+        `
+        SELECT p.id, p.status
+
+        FROM posts AS p
+
+        JOIN post_links AS pl
+            ON pl.post_id = p.id
+
+        WHERE pl.id = $1
+
+        FOR UPDATE OF p
+        `,
+        [linkId]
+    );
+
+    if (postResult.rowCount !== 1) {
+        return null;
+    }
+
+    const post = postResult.rows[0];
+
+    const activeJob = await db.query(
+        `
+        SELECT id
+
+        FROM download_jobs
+
+        WHERE post_id = $1
+          AND status = 'downloading'
+
+        FOR UPDATE
+        `,
+        [post.id]
+    );
+
+    if (activeJob.rowCount > 0) {
+        const error = new Error(
+            "Cannot modify link eligibility while downloading."
+        );
+
+        error.code = "POST_DOWNLOAD_ACTIVE";
+
+        throw error;
+    }
+
+    const linkResult = await db.query(
+        `
+        SELECT *
+
+        FROM post_links
+
+        WHERE id = $1
+
+        FOR UPDATE
+        `,
+        [linkId]
+    );
+
+    return linkResult.rows[0] || null;
+}
+
+async function lockPostForLinkUpdate(postId, db) {
+    const result = await db.query(
+        `
+        SELECT id, status
+        FROM posts
+        WHERE id = $1
+        FOR UPDATE
+        `,
+        [postId]
+    );
+
+    if (result.rowCount !== 1) {
+        throw new Error("Post not found.");
+    }
+
+    return result.rows[0];
+}
+
 async function upsertPostLink(
     {
         postId,
@@ -70,6 +154,8 @@ async function upsertPostLink(
             )
         );
     }
+
+    await lockPostForLinkUpdate(postId, db);
 
     const normalized = normalizeLink(url);
 
@@ -495,46 +581,87 @@ async function recordLinkFailure(
 }
 
 async function restoreLink(
-    id,
-    db = pool
+    linkId,
+    db = null
 ) {
+    if (!db) {
+        return withTransaction(
+            client => restoreLink(
+                linkId,
+                client
+            )
+        );
+    }
+
+    const link = await lockLinkForManagement(
+        linkId,
+        db
+    );
+
+    if (!link) {
+        return null;
+    }
+
     const result = await db.query(
         `
         UPDATE post_links
+
         SET
             status = 'unknown',
+
             failure_count = 0,
-            last_checked_at = NULL,
+
             last_error_code = NULL,
             last_error_message = NULL,
-            updated_at = NOW()
+            last_checked_at = NULL,
+
+            updated_at = clock_timestamp()
 
         WHERE id = $1
 
         RETURNING *
         `,
-        [id]
+        [linkId]
     );
 
     return result.rows[0] || null;
 }
 
 async function disableLink(
-    id,
-    db = pool
+    linkId,
+    db = null
 ) {
+    if (!db) {
+        return withTransaction(
+            client => disableLink(
+                linkId,
+                client
+            )
+        );
+    }
+
+    const link = await lockLinkForManagement(
+        linkId,
+        db
+    );
+
+    if (!link) {
+        return null;
+    }
+
     const result = await db.query(
         `
         UPDATE post_links
+
         SET
             status = 'disabled',
-            updated_at = NOW()
+            updated_at = clock_timestamp()
 
         WHERE id = $1
 
         RETURNING *
         `,
-        [id]
+        [linkId]
     );
 
     return result.rows[0] || null;
