@@ -83,3 +83,5 @@ posts1.json
 # Local database backups and exports
 *.dump
 /database-schema.sql
+/domain-change.json
+/database-seed.json

@@ -6,6 +6,8 @@ const { upsertPostLinks } = require("../repositories/links");
 
 const { recordPostStatusHistory } = require("../repositories/history");
 
+const { trackPostUrl } = require("./postUrlTracking");
+
 const {
   getEligibleAutomaticLinks,
   planDownloadJob,
@@ -136,6 +138,15 @@ async function ingestRssPost(
     },
     db,
   );
+
+  await trackPostUrl(
+    {
+        postId: saved.post.id,
+        websiteId,
+        url
+    },
+    db
+);
 
   const previousEligibleLinks = await getEligibleAutomaticLinks(
     saved.post.id,

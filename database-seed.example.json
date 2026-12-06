@@ -1,0 +1,85 @@
+{
+    "websites": [
+        {
+            "code": "msbe",
+            "name": "MSBE",
+            "domains": ["YOUR_CURRENT_DOMAIN"],
+            "primaryDomain": "YOUR_CURRENT_DOMAIN",
+            "feeds": [
+                {
+                    "code": "desinewv",
+                    "url": "https://msbe.com/forum/2-de-new-vi-hd-sd.xml",
+                    "name": "Desi New Videos",
+                    "checkIntervalSeconds": 60
+                },
+                {
+                    "code": "desinewp",
+                    "url": "https://msbe.com/forum/3-de-new-pi-hd-sd.xml",
+                    "name": "Desi New Pictures",
+                    "checkIntervalSeconds": 60
+                }
+            ]
+        }
+    ],
+    "hosts": [
+        {
+            "code": "cloudfam",
+            "name": "Cloudfam",
+            "enabled": true,
+            "automaticDownloadEnabled": true,
+            "priority": 1,
+            "domains": ["cloudfam.io"]
+        },
+        {
+            "code": "upfiles",
+            "name": "Upfiles",
+            "enabled": true,
+            "automaticDownloadEnabled": false,
+            "priority": 100,
+            "domains": [
+                "upfiles.com",
+                "upfilesgo.com"
+            ]
+        },
+        {
+            "code": "krakenfiles",
+            "name": "Krakenfiles",
+            "enabled": true,
+            "automaticDownloadEnabled": false,
+            "priority": 100,
+            "domains": ["krakenfiles.com"]
+        },
+        {
+            "code": "torupload",
+            "name": "Torupload",
+            "enabled": true,
+            "automaticDownloadEnabled": false,
+            "priority": 100,
+            "domains": ["d.torupload.com"]
+        },
+        {
+            "code": "thedatingguide",
+            "name": "Thedatingguide",
+            "enabled": true,
+            "automaticDownloadEnabled": false,
+            "priority": 100,
+            "domains": ["thedatingguide.site"]
+        },
+        {
+            "code": "myupload",
+            "name": "Myupload",
+            "enabled": true,
+            "automaticDownloadEnabled": false,
+            "priority": 100,
+            "domains": ["myupload.us"]
+        },
+        {
+            "code": "flash-files",
+            "name": "Flash Files",
+            "enabled": true,
+            "automaticDownloadEnabled": false,
+            "priority": 100,
+            "domains": ["flash-files.com"]
+        }
+    ]
+}

@@ -33,7 +33,10 @@
     "test:db": "node --test --test-concurrency=1 tests/database/*.test.js",
     "test:db:concurrency": "node --test --test-concurrency=1 tests/database/concurrency.test.js",
     "rss:start": "node src/rss-monitor/index.js",
-    "test:db:rss": "node --test --test-concurrency=1 tests/database/rss-monitor.test.js"
+    "test:db:rss": "node --test --test-concurrency=1 tests/database/rss-monitor.test.js",
+    "db:seed": "node scripts/seed-database.js",
+    "rss:test-server": "node scripts/test-rss-server.js",
+    "db:migrate-domain": "node scripts/migrate-domain.js"
   },
   "keywords": [],
   "type": "commonjs",

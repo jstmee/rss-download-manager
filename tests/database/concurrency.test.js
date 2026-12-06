@@ -228,6 +228,14 @@ afterEach(async () => {
 
             await db.query(
                 `
+                DELETE FROM post_url_history
+                WHERE post_id IN (${postIds})
+                `,
+                [websiteId]
+            );
+
+            await db.query(
+                `
                 DELETE FROM posts
                 WHERE website_id = $1
                 `,
@@ -236,8 +244,30 @@ afterEach(async () => {
 
             await db.query(
                 `
+                DELETE FROM feed_url_history
+                WHERE feed_id IN (SELECT id FROM feeds WHERE website_id = $1)
+                `,
+                [websiteId]
+            );
+
+            await db.query(
+                `
                 DELETE FROM feeds
                 WHERE website_id = $1
+                `,
+                [websiteId]
+            );
+
+            await db.query(
+                `
+                UPDATE websites SET primary_domain = NULL WHERE id = $1
+                `,
+                [websiteId]
+            );
+
+            await db.query(
+                `
+                DELETE FROM website_domains WHERE website_id = $1
                 `,
                 [websiteId]
             );
