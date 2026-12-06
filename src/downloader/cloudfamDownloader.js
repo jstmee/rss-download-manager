@@ -15,6 +15,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
     maxUrlRenewals = 2,
     retainMetadata = false,
     onProgress,
+    expectedFileName,
   } = options;
 
   sourceUrl = validateSourceUrl(sourceUrl);
@@ -35,6 +36,9 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
 
         signal?.throwIfAborted();
 
+        if (expectedFileName && details.fileName !== expectedFileName) {
+          throw new DownloadError("Filename changed during recovery.", { code: "FILENAME_MISMATCH" });
+        }
         if (originalFileName === null) {
           originalFileName = details.fileName;
 

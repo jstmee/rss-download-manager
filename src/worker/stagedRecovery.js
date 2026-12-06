@@ -3,7 +3,7 @@ const path = require('node:path');
 const { loadMetadata } = require('../downloader/downloadMetadata');
 
 // Only recover finished transfers. Never reopen a previous claim's writable partial.
-async function recoverStagedFile(file, link, staging) {
+async function recoverStagedFile(file, link, staging, { allowPartial = false } = {}) {
     const reject = () => { throw Object.assign(new Error('Existing file requires safe recovery.'), { code: 'PILOT_RECOVERY_REQUIRED' }); };
     if (file.status === 'completed') return { completed: true };
     if (!file.partial_relative_path) {
@@ -24,14 +24,36 @@ async function recoverStagedFile(file, link, staging) {
     }
     const destination = path.join(current, parts[3]);
     const stat = await fs.lstat(destination).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
-    if (!stat?.isFile() || stat.isSymbolicLink()) return reject();
+    if (stat && (!stat.isFile() || stat.isSymbolicLink())) return reject();
     const sidecar = await fs.lstat(`${destination}.part.json`);
     if (!sidecar.isFile() || sidecar.isSymbolicLink()) return reject();
     const meta = await loadMetadata(destination);
     if (!meta || meta.sourceUrl !== link.url || meta.fileName !== file.file_name ||
         meta.etag !== file.etag || String(meta.totalBytes) !== String(file.expected_bytes) ||
-        stat.size !== meta.totalBytes || Number(file.downloaded_bytes) > stat.size) return reject();
+        !Number.isSafeInteger(Number(file.downloaded_bytes))) return reject();
+    if (!stat && allowPartial) {
+        const partial = await fs.lstat(`${destination}.part`);
+        if (!partial.isFile() || partial.isSymbolicLink() || partial.size <= 0 ||
+            partial.size > meta.totalBytes || partial.size < Number(file.downloaded_bytes)) return reject();
+        return { partial: true, filePath: destination, fileName: meta.fileName, size: partial.size, etag: meta.etag, totalBytes: meta.totalBytes };
+    }
+    if (!stat || stat.size !== meta.totalBytes || Number(file.downloaded_bytes) > stat.size) return reject();
     return { filePath: destination, fileName: meta.fileName, size: stat.size, etag: meta.etag,
         relativePath: file.partial_relative_path };
 }
-module.exports = { recoverStagedFile };
+async function copyPartialSnapshot(recovered, directory, signal) {
+    signal?.throwIfAborted();
+    const source = `${recovered.filePath}.part`;
+    const destination = path.join(directory, recovered.fileName);
+    const before = await fs.lstat(source, { bigint: true });
+    if (!before.isFile() || before.size !== BigInt(recovered.size)) throw new Error('Partial changed before recovery');
+    await fs.copyFile(source, `${destination}.part`, require('node:fs').constants.COPYFILE_EXCL);
+    const after = await fs.lstat(source, { bigint: true });
+    if (before.ino !== after.ino || before.dev !== after.dev || before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) throw new Error('Partial changed during recovery');
+    signal?.throwIfAborted();
+    const meta = await loadMetadata(recovered.filePath);
+    if (!meta || meta.etag !== recovered.etag || meta.totalBytes !== recovered.totalBytes || meta.fileName !== recovered.fileName) throw new Error('Partial metadata changed');
+    await require('../downloader/downloadMetadata').saveMetadata(destination, meta);
+    return destination;
+}
+module.exports = { recoverStagedFile, copyPartialSnapshot };

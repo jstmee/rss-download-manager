@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { recoverStagedFile } = require('../../src/worker/stagedRecovery');
+const { recoverStagedFile, copyPartialSnapshot } = require('../../src/worker/stagedRecovery');
 const { saveMetadata } = require('../../src/downloader/downloadMetadata');
 async function fixture(t) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rss-recovery-'));
@@ -39,4 +39,24 @@ test('Recovery rejects paths belonging to another job', async t => {
 test('Recovery distinguishes untouched and completed records', async () => {
     assert.equal(await recoverStagedFile({downloaded_bytes:'0'}, {}, {}),null);
     assert.deepEqual(await recoverStagedFile({status:'completed'}, {}, {}),{completed:true});
+});
+
+test('Partial recovery copies into independent staging directory', async t => {
+    const {file,link,staging,dest} = await fixture(t);
+    await fs.rename(dest, `${dest}.part`);
+    await fs.truncate(`${dest}.part`, 2);
+    file.downloaded_bytes = '1';
+    const recovered = await recoverStagedFile(file,link,staging,{allowPartial:true});
+    assert.equal(recovered.partial,true);
+    const directory = await fs.mkdtemp(path.join(staging.root_path,'new-'));
+    const copied = await copyPartialSnapshot(recovered,directory);
+    await fs.appendFile(`${copied}.part`,'xx');
+    assert.equal((await fs.stat(`${dest}.part`)).size,2);
+    assert.equal((await fs.stat(`${copied}.part`)).size,4);
+});
+test('Partial recovery rejects disk progress below database checkpoint', async t => {
+    const {file,link,staging,dest} = await fixture(t);
+    await fs.rename(dest, `${dest}.part`);
+    await fs.truncate(`${dest}.part`,2);
+    await assert.rejects(recoverStagedFile(file,link,staging,{allowPartial:true}),{code:'PILOT_RECOVERY_REQUIRED'});
 });

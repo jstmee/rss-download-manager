@@ -1,4 +1,4 @@
-const { recoverStagedFile } = require('./stagedRecovery');
+const { recoverStagedFile, copyPartialSnapshot } = require('./stagedRecovery');
 const { describeDownloadFailure } = require('./downloadFailure');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -38,9 +38,9 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
                 const file = await ensureDownloadFile({ ...claim, postLinkId: link.id }, db);
                 return file;
             });
-            const recovered = await recoverStagedFile(file, link, staging);
+            const recovered = await recoverStagedFile(file, link, staging, { allowPartial: true });
             if (recovered?.completed) continue;
-            if (recovered) {
+            if (recovered && !recovered.partial) {
                 heartbeat.assertOwnership();
                 await updateFileProgress({ ...claim, fileId: file.id,
                     downloadedBytes: recovered.size, expectedBytes: recovered.size,
@@ -54,8 +54,13 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
             const relativeDirectory = `job-${job.id}/${job.claim_token}/file-${file.id}`;
             const directory = path.join(staging.root_path, relativeDirectory);
             await fs.mkdir(directory, { recursive: true });
+            if (recovered?.partial) {
+                await copyPartialSnapshot(recovered, directory, heartbeat.signal);
+                heartbeat.assertOwnership();
+            }
             const result = await downloadCloudfam(link.url, directory, {
                 signal: heartbeat.signal, retainMetadata: true,
+                expectedFileName: recovered?.fileName,
                 onProgress: async progress => {
                     heartbeat.assertOwnership();
                     await withTransaction(async db => {
