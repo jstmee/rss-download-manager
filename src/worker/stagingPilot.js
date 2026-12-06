@@ -1,3 +1,4 @@
+const { recoverStagedFile } = require('./stagedRecovery');
 const { describeDownloadFailure } = require('./downloadFailure');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -26,10 +27,6 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
     let staged = 0;
     try {
         heartbeat.assertOwnership();
-        // Until recovery is integrated, never overwrite an earlier attempt.
-        if ((await listDownloadFiles(job.id)).length) {
-            throw Object.assign(new Error('Existing file records require recovery.'), { code: 'PILOT_RECOVERY_REQUIRED' });
-        }
         const links = (await listAutomaticLinks(job.post_id)).filter(link => String(link.host_id) === String(job.host_id));
         if (!links.length || links.some(link => link.host_code !== 'cloudfam')) {
             throw Object.assign(new Error('No supported Cloudfam links for this job.'), { code: 'PILOT_UNSUPPORTED_HOST' });
@@ -37,11 +34,22 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
         console.log(`Claimed job ${job.id}; ${links.length} link(s).`);
         for (const link of links) {
             heartbeat.assertOwnership();
-            const { file, attempt } = await withTransaction(async db => {
+            const file = await withTransaction(async db => {
                 const file = await ensureDownloadFile({ ...claim, postLinkId: link.id }, db);
-                const attempt = await startDownloadAttempt({ ...claim, fileId: file.id }, db);
-                return { file, attempt };
+                return file;
             });
+            const recovered = await recoverStagedFile(file, link, staging);
+            if (recovered?.completed) continue;
+            if (recovered) {
+                heartbeat.assertOwnership();
+                await updateFileProgress({ ...claim, fileId: file.id,
+                    downloadedBytes: recovered.size, expectedBytes: recovered.size,
+                    fileName: recovered.fileName, etag: recovered.etag });
+                staged++;
+                console.log(`Reused staged file ${file.id}.`);
+                continue;
+            }
+            const attempt = await startDownloadAttempt({ ...claim, fileId: file.id });
             // Separate directories fence filesystem writes from future claims.
             const relativeDirectory = `job-${job.id}/${job.claim_token}/file-${file.id}`;
             const directory = path.join(staging.root_path, relativeDirectory);
