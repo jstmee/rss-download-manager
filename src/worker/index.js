@@ -1,6 +1,7 @@
 const pool = require("../database/pool");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: sleep } = require("node:timers/promises");
+const { recoverBeforeWork } = require("./recoveryCycle");
 const { runWorkerCycle, runWorkerLoop } = require("./unifiedWorker");
 const { runStagingPilot } = require("./stagingPilot");
 const { loadWorkerConfig } = require("./config");
@@ -28,10 +29,14 @@ async function main() {
                 locked = (await client.query("SELECT pg_try_advisory_lock(73001,2) AS locked")).rows[0].locked;
                 if (!locked) throw new Error("Another unified worker is running");
                 const options = { config, workerId, locations, signal: controller.signal };
+                const cycle = async opts => {
+                    const recovered = await recoverBeforeWork(opts);
+                    return recovered || runWorkerCycle(opts);
+                };
                 if (process.argv.includes("--unified-one")) {
-                    const result = await runWorkerCycle(options);
+                    const result = await cycle(options);
                     if (result.status === "failed") process.exitCode = 1;
-                } else await runWorkerLoop(options);
+                } else await runWorkerLoop(options, { cycle });
             } finally {
                 // Discard the dedicated session to release its advisory lock.
                 client.release(true);
