@@ -2,10 +2,12 @@ const posts = require('../database/repositories/posts');
 const jobs = require('../database/repositories/downloads');
 const history = require('../database/repositories/history');
 const links = require('../database/repositories/links');
+const manual = require('./manual');
+const completion = require('../database/repositories/completion');
 const storage = require('../database/repositories/storage');
 const jobStatuses = {queued:'queued',failed:'failed',partial:'partial',interrupted:'interrupted',downloading:'downloading','no-host':'no_preferred_host'};
 const postStatuses = ['pending','completed','ignored'];
-const help = 'Commands: stats | pending | completed | ignored | queued | failed | partial | interrupted | downloading | no-host | retry-scheduled | info POST_ID | retry JOB_ID | ignore POST_ID REASON | restore POST_ID. Extra: progress JOB_ID | files POST_ID | attempts JOB_ID | history POST_ID | search TEXT | links POST_ID | unknown-links | dead-links | restore-link LINK_ID | disable-link LINK_ID. Lists accept [limit] [offset] (default 100 0).';
+const help = 'Commands: stats | pending | completed | ignored | queued | failed | partial | interrupted | downloading | no-host | retry-scheduled | info POST_ID | retry JOB_ID | ignore POST_ID REASON | restore POST_ID. Extra: progress JOB_ID | files POST_ID | attempts JOB_ID | history POST_ID | search TEXT | links POST_ID | unknown-links | dead-links | restore-link LINK_ID | disable-link LINK_ID. Manual: storage | register-file POST_ID STORAGE_ID RELATIVE_PATH | complete-manual POST_ID confirm. Lists accept [limit] [offset] (default 100 0).';
 function id(value) {
     if (!/^[1-9]\d{0,18}$/.test(value || '') || BigInt(value) > 9223372036854775807n) throw new Error('A positive database ID is required.');
     return value;
@@ -58,6 +60,12 @@ async function execute(argv, db) {
     }
     // Mutations use repository-owned transactions in the real CLI. Tests may supply a transaction.
     const tx= db===require('../database/pool') ? null : db;
+    if(command==='storage' && !args.length) return storage.listStorageLocations(db);
+    if(command==='register-file' && args.length===3) return manual.registerManual({postId:id(args[0]),storageLocationId:id(args[1]),relativePath:args[2],machineId:process.env.WORKER_MACHINE_ID},tx);
+    if(command==='complete-manual' && args.length===2 && args[1]==='confirm') {
+        const post=await completion.completeManualPost(id(args[0]),tx);
+        return {id:post.id,status:post.status};
+    }
     let result;
     if(command==='retry' && args.length===1) result=await jobs.requestJobRetry(id(args[0]),tx);
     else if(command==='ignore' && args.length===2 && args[1].trim()) result=await history.ignorePost({postId:id(args[0]),reason:args[1]},tx);

@@ -15,3 +15,26 @@ test('Management inspects post files and history',()=>isolatedTest(async db=>{co
 test('Management searches literal title text',()=>isolatedTest(async db=>{const f=await createFixture(db); await db.query('UPDATE posts SET custom_title=$1 WHERE id=$2',['Unique literal %_ '+f.post.id,f.post.id]); assert.ok((await execute(['search','%_ '+f.post.id],db)).some(p=>p.post_id===f.post.id));}));
 test('Management lists and changes link status',()=>isolatedTest(async db=>{const f=await createFixture(db); const {link}=await linkRepo.upsertPostLink({postId:f.post.id,url:'https://unknown.example/test-'+f.post.id},db); assert.ok((await execute(['links',f.post.id],db)).some(l=>l.id===link.id)); assert.ok((await execute(['unknown-links'],db)).some(l=>l.hostname==='unknown.example')); assert.equal((await execute(['disable-link',link.id],db)).status,'disabled'); assert.equal((await execute(['restore-link',link.id],db)).status,'unknown');}));
 test('Management lists dead links',()=>isolatedTest(async db=>{const f=await createFixture(db); const {link}=await linkRepo.upsertPostLink({postId:f.post.id,url:'https://unknown.example/dead-'+f.post.id},db); await linkRepo.recordLinkFailure(link.id,{errorCode:'FILE_NOT_FOUND',errorMessage:'Synthetic failure',permanent:true},db); assert.ok((await execute(['dead-links','1000'],db)).some(l=>l.link_id===link.id));}));
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const manual=require('../../src/management/manual');
+const storageRepo=require('../../src/database/repositories/storage');
+test('Manual registration verifies bytes and completes only on explicit confirmation',()=>isolatedTest(async db=>{
+    const f=await createFixture(db); const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-db-'));
+    try {
+        await fs.writeFile(path.join(root,'sample.zip'),'synthetic');
+        const location=await storageRepo.registerStorageLocation({code:'manual-'+f.post.id,name:'Manual test',machineId:'test-machine',rootPath:root},db);
+        const options={postId:f.post.id,storageLocationId:location.id,relativePath:'sample.zip',machineId:'test-machine'};
+        const first=await manual.registerManual(options,db); assert.equal(first.size,9); assert.equal(first.isNew,true);
+        assert.equal((await manual.registerManual(options,db)).isNew,false);
+        assert.equal((await execute(['info',f.post.id],db)).post.status,'pending');
+        await assert.rejects(execute(['complete-manual',f.post.id],db));
+        assert.equal((await execute(['complete-manual',f.post.id,'confirm'],db)).status,'completed');
+    } finally {await fs.rm(root,{recursive:true,force:true});}
+}));
+test('Manual file inspection rejects empty files and traversal',async()=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'manual-db-'));
+    try {await fs.writeFile(path.join(root,'empty.zip'),''); await assert.rejects(manual.inspectFile(root,'empty.zip')); await assert.rejects(manual.inspectFile(root,'../outside.zip'));}
+    finally {await fs.rm(root,{recursive:true,force:true});}
+});
