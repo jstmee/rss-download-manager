@@ -1,6 +1,7 @@
 const pool = require("../database/pool");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: sleep } = require("node:timers/promises");
+const { cleanupCompletedJob } = require("./stagingCleanup");
 const { recoverBeforeWork } = require("./recoveryCycle");
 const { runWorkerCycle, runWorkerLoop } = require("./unifiedWorker");
 const { runStagingPilot } = require("./stagingPilot");
@@ -31,7 +32,12 @@ async function main() {
                 const options = { config, workerId, locations, signal: controller.signal };
                 const cycle = async opts => {
                     const recovered = await recoverBeforeWork(opts);
-                    return recovered || runWorkerCycle(opts);
+                    const result = recovered || await runWorkerCycle(opts);
+                    if (result.status === "completed" && result.jobId && !opts.signal.aborted) {
+                        try { await cleanupCompletedJob(result.jobId, opts.locations, opts.signal); }
+                        catch { console.warn("Staging cleanup deferred."); }
+                    }
+                    return result;
                 };
                 if (process.argv.includes("--unified-one")) {
                     const result = await cycle(options);
