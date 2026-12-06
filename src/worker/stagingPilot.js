@@ -47,7 +47,19 @@ async function runStagingPilot({ config, workerId, locations, signal }) {
             const directory = path.join(staging.root_path, relativeDirectory);
             await fs.mkdir(directory, { recursive: true });
             const result = await downloadCloudfam(link.url, directory, {
-                signal: heartbeat.signal, retainMetadata: true
+                signal: heartbeat.signal, retainMetadata: true,
+                onProgress: async progress => {
+                    heartbeat.assertOwnership();
+                    await withTransaction(async db => {
+                        await updateFileProgress({ ...claim, fileId: file.id,
+                            downloadedBytes: progress.downloadedBytes,
+                            expectedBytes: progress.totalBytes,
+                            fileName: progress.fileName, etag: progress.etag }, db);
+                        await setPartialFileLocation({ ...claim, fileId: file.id,
+                            storageLocationId: staging.id,
+                            relativePath: `${relativeDirectory}/${progress.fileName}` }, db);
+                    });
+                }
             });
             heartbeat.assertOwnership();
             const stat = await fs.lstat(result.filePath);

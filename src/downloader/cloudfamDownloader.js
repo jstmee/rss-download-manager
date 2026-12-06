@@ -14,6 +14,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
     retries = 5,
     maxUrlRenewals = 2,
     retainMetadata = false,
+    onProgress,
   } = options;
 
   sourceUrl = validateSourceUrl(sourceUrl);
@@ -50,6 +51,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
           sourceUrl,
           signal,
           retainMetadata,
+          onProgress,
         });
       } catch (error) {
         if (signal?.aborted) {
