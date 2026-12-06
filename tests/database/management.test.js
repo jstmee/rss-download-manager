@@ -1,0 +1,11 @@
+const {pool,verifyTestDatabase,createFixture,isolatedTest}=require('./helpers');
+const {test,before,after}=require('node:test');
+const assert=require('node:assert/strict');
+const {execute,pagination,id}=require('../../src/management/commands');
+const {createDownloadJob}=require('../../src/database/repositories/downloads');
+before(verifyTestDatabase); after(()=>pool.end());
+test('Management validates pagination and bigint IDs',()=>{assert.deepEqual(pagination([]),{limit:100,offset:0}); assert.throws(()=>pagination(['1001'])); assert.throws(()=>id('1 OR 1=1')); assert.equal(id('9007199254740993'),'9007199254740993');});
+test('Management lists pending posts and stats',()=>isolatedTest(async db=>{const f=await createFixture(db); assert.ok((await execute(['pending','1000'],db)).some(p=>p.postId===f.post.id)); assert.ok(Number((await execute(['stats'],db)).posts.pending)>0);}));
+test('Management info and queued job listing',()=>isolatedTest(async db=>{const f=await createFixture(db); const {job}=await createDownloadJob({postId:f.post.id,hostId:f.host.id},db); assert.ok((await execute(['queued','1000'],db)).some(j=>j.job_id===job.id)); assert.equal((await execute(['info',f.post.id],db)).post.id,f.post.id);}));
+test('Management ignore and restore',()=>isolatedTest(async db=>{const f=await createFixture(db); assert.equal((await execute(['ignore',f.post.id,'not-interested'],db)).status,'ignored'); assert.equal((await execute(['restore',f.post.id],db)).status,'pending');}));
+test('Management rejects retry of queued job',()=>isolatedTest(async db=>{const f=await createFixture(db); const {job}=await createDownloadJob({postId:f.post.id,hostId:f.host.id},db); await assert.rejects(execute(['retry',job.id],db),/No eligible/);}));
