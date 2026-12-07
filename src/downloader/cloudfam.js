@@ -1,3 +1,4 @@
+const { DownloadError } = require("./downloadErrors");
 const { launchBrowser } = require("./browser");
 
 const { validatePublicDownloadUrl } = require("./publicDownloadUrl");
@@ -30,7 +31,7 @@ function validateFileName(fileName) {
     /[. ]$/.test(fileName) ||
     /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(fileName)
   ) {
-    throw new Error("Unsafe download filename.");
+    throw new DownloadError("Unsafe download filename.", { code: "UNSAFE_FILENAME" });
   }
 
   return fileName;
@@ -43,7 +44,10 @@ function validateDirectUrl(directUrl) {
 async function resolveCloudfamUrl(sourceUrl) {
   sourceUrl = validateSourceUrl(sourceUrl);
 
-  const context = await launchBrowser(true);
+  let context;
+  try { context = await launchBrowser(true); } catch (cause) {
+    throw new DownloadError("Browser initialization failed.", { code: "BROWSER_START_FAILED", cause });
+  }
 
   try {
     const page = context.pages()[0] || (await context.newPage());
@@ -78,6 +82,10 @@ async function resolveCloudfamUrl(sourceUrl) {
       directUrl: validateDirectUrl(directUrl),
       fileName,
     };
+  } catch (cause) {
+    if (cause instanceof DownloadError) throw cause;
+    const code = cause?.name === "TimeoutError" ? "BROWSER_TIMEOUT" : "BROWSER_RESOLUTION_FAILED";
+    throw new DownloadError("Browser download resolution failed.", { code, cause });
   } finally {
     await context.close();
   }
