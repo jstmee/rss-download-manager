@@ -1,3 +1,5 @@
+const identifiers = require('./identifiers');
+const {lookupTopic} = require('./topic');
 const {bulkRetry} = require('./bulkRetry');
 const collections = require('./collections');
 const eligibility = require('./eligibility');
@@ -23,8 +25,27 @@ function pagination(args) {
     return {limit,offset};
 }
 async function execute(argv, db) {
-    const [command='help',...args] = argv;
-    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help+'\nProvider: provider-health | pause-provider CODE | resume-provider CODE\nBulk retry: retry-failed [confirm] | retry-provider CODE [confirm]';
+    let [command='help',...args] = argv;
+    const postCommands=['info','files','history','links','ignore','restore','register-file','register-folder','complete-manual','set-title','reset-title','post-collections'];
+    if(postCommands.includes(command)) args=await identifiers.normalizePostArgs(args,0,1,db);
+    if(['assign-collection','remove-collection-posts'].includes(command)) args=await identifiers.normalizePostArgs(args,1,Infinity,db);
+    if(command==='membership-notes') args=await identifiers.normalizePostArgs(args,1,1,db);
+    if(['retry','progress','attempts'].includes(command) && args.length) {
+        const ref=await identifiers.jobReference(args,db);
+        if(ref) {
+            if(command==='attempts') {
+                const result=[];
+                for(const job of ref.jobs) for(const attempt of await jobs.listDownloadAttempts(job.id,db)) result.push({...attempt,post_code:ref.post_code,provider:job.provider});
+                return result;
+            }
+            const job=ref.jobs[0];
+            if(!job) throw new Error('No download job for this post.');
+            if(command==='retry' && !['failed','partial','interrupted'].includes(job.status)) throw new Error('No eligible record changed.');
+            return {...await execute([command,job.id],db),post_code:ref.post_code,job_id:job.id,provider:job.provider};
+        }
+    }
+    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help+'\nProvider: provider-health | pause-provider CODE | resume-provider CODE\nBulk retry: retry-failed [confirm] | retry-provider CODE [confirm]\nTopic: topic WEBSITE_CODE TOPIC_ID | topic WEBSITE_CODE_TOPIC_ID | topic TOPIC_ID [--details]\nPost and job commands also accept WEBSITE_CODE_TOPIC_ID or registered topic URL.';
+    if(command==='topic') return lookupTopic(args,db);
     if(command==='retry-failed' || command==='retry-provider') {
         const scoped=command==='retry-provider';
         const required=scoped?1:0;
@@ -36,23 +57,23 @@ async function execute(argv, db) {
         const action=client=>require('../database/repositories/providerHealth').setPaused(client,args[0],command==='pause-provider');
         return db===require('../database/pool') ? require('../database/transaction').withTransaction(action) : action(db);
     }
-    if(collections.names.includes(command)) return collections.execute(command,args,db,id,pagination);
+    if(collections.names.includes(command)) { const result=await collections.execute(command,args,db,id,pagination); return ['unassigned','collection-posts'].includes(command)?result.map(p=>({...p,post_code:p.website_code+'_'+p.external_post_id})):result; }
     if(catalog.names.includes(command)) return catalog.execute(command,args,db,id);
     if(command==='stats' && !args.length) {
         const result=await db.query(`SELECT (SELECT row_to_json(s) FROM (SELECT count(*)::text AS total,(count(*) FILTER (WHERE status='pending'))::text AS pending,(count(*) FILTER (WHERE status='completed'))::text AS completed,(count(*) FILTER (WHERE status='ignored'))::text AS ignored FROM posts) s) AS posts, COALESCE((SELECT json_agg(j) FROM (SELECT j.status,count(*)::text AS count FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE p.status='pending' GROUP BY j.status) j),'[]'::json) AS "pendingJobs"`);
         return result.rows[0];
     }
-    if(postStatuses.includes(command)) return (await posts.listPosts({status:command,...pagination(args)},db)).map(p=>({postId:p.id,uniqueId:p.unique_id,title:p.display_title,status:p.status}));
+    if(postStatuses.includes(command)) return (await posts.listPosts({status:command,...pagination(args)},db)).map(p=>({post_code:p.website_code+'_'+p.external_post_id,postId:p.id,uniqueId:p.unique_id,title:p.display_title,status:p.status}));
     if(Object.hasOwn(jobStatuses,command)||command==='retry-scheduled') {
         const {limit,offset}=pagination(args);
-        const result=await db.query(`SELECT j.id AS job_id,p.id AS post_id,COALESCE(p.custom_title,p.original_title) AS title,j.status,j.last_error_code,j.retry_mode,j.next_retry_at FROM download_jobs j JOIN posts p ON p.id=j.post_id WHERE p.status='pending' AND (($1::text IS NOT NULL AND j.status=$1) OR ($1::text IS NULL AND j.retry_mode='automatic' AND j.status IN ('failed','partial','interrupted'))) ORDER BY p.published_at ASC NULLS LAST,j.id LIMIT $2 OFFSET $3`,[jobStatuses[command]??null,limit,offset]);
+        const result=await db.query(`SELECT w.code||'_'||p.external_post_id AS post_code,h.code AS provider,j.id AS job_id,p.id AS post_id,COALESCE(p.custom_title,p.original_title) AS title,j.status,j.last_error_code,j.retry_mode,j.next_retry_at FROM download_jobs j JOIN posts p ON p.id=j.post_id JOIN websites w ON w.id=p.website_id LEFT JOIN hosts h ON h.id=j.host_id WHERE p.status='pending' AND (($1::text IS NOT NULL AND j.status=$1) OR ($1::text IS NULL AND j.retry_mode='automatic' AND j.status IN ('failed','partial','interrupted'))) ORDER BY p.published_at ASC NULLS LAST,j.id LIMIT $2 OFFSET $3`,[jobStatuses[command]??null,limit,offset]);
         return result.rows;
     }
     if(command==='info' && args.length===1) {
         const postId=id(args[0]); const post=await posts.getPostById(postId,db);
         if(!post) throw new Error('Post not found.');
-        const result=await db.query('SELECT id,status,host_id,retry_mode,next_retry_at,last_error_code FROM download_jobs WHERE post_id=$1 ORDER BY id DESC LIMIT 100',[postId]);
-        return {post:{id:post.id,title:post.custom_title??post.original_title,status:post.status,url:post.current_url,ignoreReason:post.ignore_reason},jobs:result.rows,links:(await links.listPostLinks(postId,db)).map(l=>({id:l.id,hostname:l.hostname,status:l.status,host:l.host_code})),folder:await storage.getPostFolder(postId,db),history:await history.listPostStatusHistory(postId,{},db)};
+        const result=await db.query('SELECT j.id,j.status,j.host_id,h.code AS provider,j.retry_mode,j.next_retry_at,j.last_error_code,j.last_error_message,w.code||\'_\'||p.external_post_id AS post_code FROM download_jobs j JOIN posts p ON p.id=j.post_id JOIN websites w ON w.id=p.website_id LEFT JOIN hosts h ON h.id=j.host_id WHERE j.post_id=$1 ORDER BY j.id DESC LIMIT 100',[postId]);
+        return {post:{post_code:(await db.query('SELECT code FROM websites WHERE id=$1',[post.website_id])).rows[0].code+'_'+post.external_post_id,id:post.id,title:post.custom_title??post.original_title,status:post.status,url:post.current_url,ignoreReason:post.ignore_reason},jobs:result.rows,links:(await links.listPostLinks(postId,db)).map(l=>({id:l.id,hostname:l.hostname,status:l.status,host:l.host_code})),folder:await storage.getPostFolder(postId,db),history:await history.listPostStatusHistory(postId,{},db)};
     }
     if (['progress','attempts'].includes(command) && args.length===1) {
         const jobId=id(args[0]);
@@ -68,7 +89,7 @@ async function execute(argv, db) {
         return files.map(f=>({id:f.id,jobId:f.job_id,name:f.file_name,status:f.status,downloadedBytes:f.downloaded_bytes,expectedBytes:f.expected_bytes,partialPath:f.partial_relative_path}));
     }
     if(command==='search' && args.length===1 && args[0].trim()) {
-        return (await db.query(`SELECT id AS post_id,unique_id,COALESCE(custom_title,original_title) AS title,status FROM posts WHERE strpos(lower(original_title),lower($1))>0 OR strpos(lower(COALESCE(custom_title,'')),lower($1))>0 ORDER BY published_at DESC NULLS LAST,id DESC LIMIT 100`,[args[0].trim()])).rows;
+        return (await db.query(`SELECT w.code||'_'||p.external_post_id AS post_code,p.id AS post_id,p.unique_id,COALESCE(p.custom_title,p.original_title) AS title,p.status FROM posts p JOIN websites w ON w.id=p.website_id WHERE strpos(lower(original_title),lower($1))>0 OR strpos(lower(COALESCE(custom_title,'')),lower($1))>0 ORDER BY p.published_at DESC NULLS LAST,p.id DESC LIMIT 100`,[args[0].trim()])).rows;
     }
     if(command==='unknown-links' && !args.length) return links.listUnknownDomains(db);
     if(command==='dead-links') {

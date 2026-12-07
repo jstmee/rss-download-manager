@@ -11,8 +11,8 @@ const eligible = `p.status='pending' AND j.status IN ('failed','partial','interr
 
 async function bulkRetry({provider=null,confirm=false},db=pool) {
     if(provider!==null && !(await db.query('SELECT id FROM hosts WHERE code=$1',[provider])).rowCount) throw new Error('Provider not found.');
-    const rows=(await db.query(`SELECT j.id AS job_id,p.id AS post_id,h.code AS provider,j.status,j.last_error_code
-        FROM download_jobs j JOIN posts p ON p.id=j.post_id JOIN hosts h ON h.id=j.host_id
+    const rows=(await db.query(`SELECT w.code||'_'||p.external_post_id AS post_code,j.id AS job_id,p.id AS post_id,h.code AS provider,j.status,j.last_error_code
+        FROM download_jobs j JOIN posts p ON p.id=j.post_id JOIN hosts h ON h.id=j.host_id JOIN websites w ON w.id=p.website_id
         WHERE ${eligible} AND ($1::text IS NULL OR h.code=$1) ORDER BY j.id`,[provider])).rows;
     if(!confirm) return {eligible:rows.length,jobs:rows};
     const requeued=[],skipped=[];
