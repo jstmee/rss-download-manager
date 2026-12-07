@@ -11,8 +11,13 @@ const { initializeStorage, refreshStorage } = require("./storageRegistry");
 async function main() {
     const controller = new AbortController();
     const stop = () => controller.abort();
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    const onMessage = message => { if (message === "shutdown") stop(); };
+    if (process.connected) {
+        process.on("message", onMessage);
+        process.on("disconnect", stop);
+    }
     try {
         const config = loadWorkerConfig();
         const workerId = `${config.machineId}-${randomUUID()}`;
@@ -66,6 +71,9 @@ async function main() {
     } finally {
         process.removeListener("SIGINT", stop);
         process.removeListener("SIGTERM", stop);
+        process.removeListener("message", onMessage);
+        process.removeListener("disconnect", stop);
+        if (process.connected) process.disconnect();
         await pool.end();
         console.log("Download worker stopped.");
     }

@@ -34,7 +34,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
       if (!details) {
         console.log("Obtaining signed download URL...");
 
-        details = await resolveCloudfamUrl(sourceUrl);
+        details = await resolveCloudfamUrl(sourceUrl, { signal });
 
         signal?.throwIfAborted();
 

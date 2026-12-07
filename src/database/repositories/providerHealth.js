@@ -4,6 +4,7 @@ const immediate = new Set(['BROWSER_START_FAILED','UNSAFE_DOWNLOAD_DESTINATION',
 function decide(state, failure, trial) {
     if (!failure) return {state:'closed', failures:0, cooldown:300, delay:0, reason:null};
     const code = failure.errorCode;
+    if (['FILE_GONE','FILE_NOT_FOUND'].includes(code)) return trial ? {state:'closed', failures:0, cooldown:300, delay:0, reason:null} : null;
     if (immediate.has(code)) return {state:'paused', failures:state.circuit_failures, cooldown:state.circuit_cooldown, delay:0, reason:code};
     const qualifies = temporary.has(code) || code==='RATE_LIMITED';
     if (!qualifies && !trial) return null;

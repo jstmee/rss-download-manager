@@ -786,4 +786,22 @@ if exist data\manifests ren data\manifests manifests-backup
 if exist data\transactions ren data\transactions transactions-backup
 if exist downloads-staging ren downloads-staging downloads-staging-backup
 if exist downloads ren downloads downloads-backup
+
+```
+
+
+## to refer for new version
+```
+Command	Purpose
+npm start	Start RSS monitoring
+npm run worker	Start automatic downloading
+npm run stats	Overall statistics
+npm run pending	Pending posts
+npm run completed	Completed posts
+npm run failed	Failed downloads
+npm run no-host	Posts without preferred links
+npm run manage -- topic 149842	Search post
+npm run manage -- help	Management commands
+npm run backup	Database backup
+npm test	Run regression tests
 ```

@@ -10,6 +10,7 @@ const messages = Object.freeze({
     RATE_LIMITED: 'Download server rate limit reached.',
     REQUEST_TIMEOUT: 'HTTP request timed out.',
     BROWSER_TIMEOUT: 'Browser did not receive a download event in time; check authentication and link availability.',
+    FILE_GONE: 'Remote file is permanently unavailable.',
     FILE_NOT_FOUND: 'Remote file not found.',
     SIGNED_URL_REJECTED: 'Signed download URL rejected.',
     URL_RENEWAL_EXHAUSTED: 'Signed URL renewal limit reached.',

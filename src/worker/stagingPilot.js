@@ -7,7 +7,7 @@ const { withTransaction } = require('../database/transaction');
 const { claimNextDownloadJob, listDownloadFiles, ensureDownloadFile,
     updateFileProgress, startDownloadAttempt, finishDownloadAttempt,
     failDownloadJob } = require('../database/repositories/downloads');
-const { listAutomaticLinks } = require('../database/repositories/links');
+const { listAutomaticLinks, recordLinkFailure } = require('../database/repositories/links');
 const { setPartialFileLocation } = require('../database/repositories/storage');
 const { startJobHeartbeat } = require('./heartbeat');
 const { downloadCloudfam } = require('../downloader/cloudfamDownloader');
@@ -26,6 +26,7 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
     const heartbeat = startJobHeartbeat({ ...claim, signal,
         intervalMs: config.heartbeatIntervalMs, leaseSeconds: config.leaseSeconds });
     let staged = 0;
+    let activeLink = null;
     try {
         heartbeat.assertOwnership();
         const links = (await listAutomaticLinks(job.post_id)).filter(link => String(link.host_id) === String(job.host_id));
@@ -63,6 +64,7 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
                     relativePath: `${relativeDirectory}/${recovered.fileName}`,
                     previousRelativePath: file.partial_relative_path });
             }
+            activeLink = link;
             const result = await download(link.url, directory, {
                 signal: heartbeat.signal, retainMetadata: true,
                 expectedFileName: recovered?.fileName,
@@ -79,6 +81,7 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
                     });
                 }
             });
+            activeLink = null;
             heartbeat.assertOwnership();
             const stat = await fs.lstat(result.filePath);
             if (!stat.isFile() || stat.size !== result.size || stat.size <= 0 ||
@@ -111,6 +114,9 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
         if (!heartbeat.getError()) {
             await withTransaction(async db => {
                 await failDownloadJob({ ...claim, ...failure }, db);
+                if (activeLink && ['FILE_GONE', 'FILE_NOT_FOUND'].includes(failure.errorCode)) {
+                    await recordLinkFailure(activeLink.id, { ...failure, permanent: true }, db);
+                }
                 await reportOutcome(db,job,failure);
             });
         }

@@ -45,6 +45,12 @@ async function main() {
 
     process.on("SIGTERM", onSigterm);
 
+    const onMessage = message => { if (message === "shutdown") requestShutdown("Supervisor requested shutdown"); };
+    const onDisconnect = () => requestShutdown("Supervisor disconnected");
+    if (process.connected) {
+        process.on("message", onMessage);
+        process.on("disconnect", onDisconnect);
+    }
     let monitorLock = null;
 
     try {
@@ -152,6 +158,9 @@ async function main() {
                 onSigterm
             );
 
+            process.removeListener("message", onMessage);
+            process.removeListener("disconnect", onDisconnect);
+            if (process.connected) process.disconnect();
             await pool.end();
         }
     }

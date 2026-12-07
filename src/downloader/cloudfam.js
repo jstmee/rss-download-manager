@@ -41,15 +41,29 @@ function validateDirectUrl(directUrl) {
   return validatePublicDownloadUrl(directUrl);
 }
 
-async function resolveCloudfamUrl(sourceUrl) {
+function unavailablePage(status, text = '') {
+  if (status === 410 || (status === 200 && /\b410 Gone\b/i.test(text) && /This file is currently unavailable/i.test(text))) {
+    return new DownloadError("Remote file is gone.", { code: "FILE_GONE", statusCode: 410 });
+  }
+  if (status === 404) return new DownloadError("Remote file not found.", { code: "FILE_NOT_FOUND", statusCode: 404 });
+  return null;
+}
+
+async function resolveCloudfamUrl(sourceUrl, { signal } = {}) {
   sourceUrl = validateSourceUrl(sourceUrl);
 
+  signal?.throwIfAborted();
   let context;
   try { context = await launchBrowser(true); } catch (cause) {
     throw new DownloadError("Browser initialization failed.", { code: "BROWSER_START_FAILED", cause });
   }
 
+  let closing;
+  const close = () => closing ||= context.close().catch(() => {});
+  const abort = () => { void close(); };
+  signal?.addEventListener("abort", abort, { once: true });
   try {
+    signal?.throwIfAborted();
     const page = context.pages()[0] || (await context.newPage());
 
     const [download] = await Promise.all([
@@ -60,6 +74,13 @@ async function resolveCloudfamUrl(sourceUrl) {
       page
         .goto(sourceUrl, {
           waitUntil: "domcontentloaded",
+        })
+        .then(async response => {
+          if (!response || response.url() !== sourceUrl) return;
+          const status = response.status();
+          const text = status === 200 ? await page.locator('body').innerText({ timeout: 3000 }) : '';
+          const failure = unavailablePage(status, text);
+          if (failure) throw failure;
         })
         .catch((error) => {
           if (
@@ -87,7 +108,8 @@ async function resolveCloudfamUrl(sourceUrl) {
     const code = cause?.name === "TimeoutError" ? "BROWSER_TIMEOUT" : "BROWSER_RESOLUTION_FAILED";
     throw new DownloadError("Browser download resolution failed.", { code, cause });
   } finally {
-    await context.close();
+    signal?.removeEventListener("abort", abort);
+    await close();
   }
 }
 
@@ -95,5 +117,6 @@ module.exports = {
     validateSourceUrl,
     validateFileName,
     validateDirectUrl,
-    resolveCloudfamUrl
+    resolveCloudfamUrl,
+    unavailablePage
 };
