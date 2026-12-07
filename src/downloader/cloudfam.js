@@ -1,8 +1,6 @@
 const { launchBrowser } = require("./browser");
 
-const ALLOWED_DOWNLOAD_HOSTS = new Set([
-  "cloudfam.5f1152de9384726a60aaad71768e5346.r2.cloudflarestorage.com",
-]);
+const { validatePublicDownloadUrl } = require("./publicDownloadUrl");
 
 function validateSourceUrl(sourceUrl) {
   const url = new URL(sourceUrl);
@@ -10,6 +8,7 @@ function validateSourceUrl(sourceUrl) {
   if (
     url.protocol !== "https:" ||
     url.hostname !== "cloudfam.io" ||
+    url.port ||
     url.username ||
     url.password ||
     url.search ||
@@ -38,20 +37,7 @@ function validateFileName(fileName) {
 }
 
 function validateDirectUrl(directUrl) {
-  const url = new URL(directUrl);
-
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.hash ||
-    !ALLOWED_DOWNLOAD_HOSTS.has(url.hostname)
-  ) {
-    throw new Error("Untrusted signed download URL.");
-  }
-
-  return url.href;
+  return validatePublicDownloadUrl(directUrl);
 }
 
 async function resolveCloudfamUrl(sourceUrl) {
@@ -86,16 +72,6 @@ async function resolveCloudfamUrl(sourceUrl) {
     const fileName = validateFileName(download.suggestedFilename());
 
     await download.cancel();
-
-    const parsedUrl = new URL(directUrl);
-
-    if (
-      parsedUrl.protocol !== "https:" ||
-      parsedUrl.username ||
-      parsedUrl.password
-    ) {
-      throw new Error("Invalid signed download URL.");
-    }
 
     return {
       sourceUrl,

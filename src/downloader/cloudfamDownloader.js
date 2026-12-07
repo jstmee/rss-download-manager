@@ -2,6 +2,8 @@ const path = require("node:path");
 
 const { resolveCloudfamUrl, validateSourceUrl } = require("./cloudfam");
 
+const { createHttpAgent } = require("./httpAgent");
+
 const { downloadFile } = require("./httpDownloader");
 
 const { executeWithRetry } = require("./downloadRetry");
@@ -56,7 +58,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
           signal,
           retainMetadata,
           onProgress,
-        });
+        }, { createHttpAgent: () => createHttpAgent({ publicOnly: true }) });
       } catch (error) {
         if (signal?.aborted) {
           throw error;

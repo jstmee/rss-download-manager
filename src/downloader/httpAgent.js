@@ -1,9 +1,12 @@
 
 const { Agent, RetryAgent } = require("undici");
 
-function createHttpAgent() {
+const { createPublicLookup } = require("./publicDownloadUrl");
+
+function createHttpAgent({ publicOnly = false } = {}) {
     const agent = new Agent({
         connectTimeout: 30_000,
+        ...(publicOnly ? { connect: { lookup: createPublicLookup(), family: 4, autoSelectFamily: false } } : {}),
         headersTimeout: 60_000,
         bodyTimeout: 60_000
     });

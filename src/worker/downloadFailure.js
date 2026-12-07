@@ -1,5 +1,6 @@
 // Never persist raw browser messages: they can contain signed URLs or credentials.
 const messages = Object.freeze({
+    UNSAFE_DOWNLOAD_DESTINATION: 'Download destination is not a permitted public HTTPS endpoint.',
     NETWORK_ERROR: 'Network request failed.',
     SERVER_ERROR: 'Download server returned an error.',
     RATE_LIMITED: 'Download server rate limit reached.',
