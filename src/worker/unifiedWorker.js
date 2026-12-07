@@ -22,12 +22,18 @@ async function runWorkerLoop(options, dependencies = {}) {
     const cycle = dependencies.cycle || runWorkerCycle;
     const wait = dependencies.wait || sleep;
     let locations = options.locations;
+    let idle = false;
+    const log = dependencies.log || console.log;
     while (!options.signal.aborted) {
         locations = await refresh(locations);
         if (locations.length === 2 && locations.every(l => l.enabled &&
             l.availability_status === 'online' && BigInt(l.available_bytes ?? 0) > 0n)) {
-            await cycle({ ...options, locations });
-        }
+            const result = await cycle({ ...options, locations, quietIdle: true });
+            if (result?.status === 'idle') {
+                if (!idle) log('No eligible download jobs. Waiting for new jobs...');
+                idle = true;
+            } else idle = false;
+        } else idle = false;
         if (!options.signal.aborted) {
             await wait(options.config.pollIntervalMs, undefined, { signal: options.signal });
         }

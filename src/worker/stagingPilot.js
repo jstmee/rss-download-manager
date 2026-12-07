@@ -12,7 +12,7 @@ const { setPartialFileLocation } = require('../database/repositories/storage');
 const { startJobHeartbeat } = require('./heartbeat');
 const { downloadCloudfam } = require('../downloader/cloudfamDownloader');
 
-async function runStagingPilot({ config, workerId, locations, signal }, { download = downloadCloudfam } = {}) {
+async function runStagingPilot({ config, workerId, locations, signal, quietIdle = false }, { download = downloadCloudfam } = {}) {
     const staging = locations.find(row => row.purpose === 'staging');
     if (locations.length !== 2 || !staging || locations.some(row =>
         !row.enabled || row.availability_status !== 'online' ||
@@ -21,7 +21,7 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
     }
     signal.throwIfAborted();
     const job = await claimNextDownloadJob(workerId, { leaseSeconds: config.leaseSeconds });
-    if (!job) { console.log('No eligible download job.'); return { status: 'idle' }; }
+    if (!job) { if (!quietIdle) console.log('No eligible download job.'); return { status: 'idle' }; }
     const claim = { jobId: job.id, claimToken: job.claim_token };
     const heartbeat = startJobHeartbeat({ ...claim, signal,
         intervalMs: config.heartbeatIntervalMs, leaseSeconds: config.leaseSeconds });
