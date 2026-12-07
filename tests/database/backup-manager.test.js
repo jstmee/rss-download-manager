@@ -59,3 +59,31 @@ test('Restore verifies archive and targets only recovery database', async t => {
     await assert.rejects(manager.restore(id,target), /checksum/);
     assert.equal(calls.length,count);
 });
+test('Backup lock rejects overlapping operations', async t => {
+    const {root,manager} = await fixture(t);
+    await fs.mkdir(path.join(root,'.backup-lock'));
+    await assert.rejects(manager.create(), /locked/);
+    await fs.rmdir(path.join(root,'.backup-lock'));
+    await manager.create();
+});
+test('Retention previews and preserves newest verified backup', async t => {
+    const {root,manager} = await fixture(t);
+    await manager.create(); await manager.create(); await manager.create();
+    const before = await manager.list();
+    const preview = await manager.prune({keep:1});
+    assert.equal(preview.candidates.length,2);
+    assert.equal((await manager.list()).length,3);
+    await manager.prune({keep:1,apply:true});
+    assert.deepEqual(await manager.list(),[before[0]]);
+    await assert.rejects(manager.prune({keep:0}), /Invalid retention/);
+});
+test('Retention preserves corrupted and unmanaged backups', async t => {
+    const {root,manager} = await fixture(t);
+    const bad = await manager.create();
+    await fs.writeFile(path.join(root,bad.id,'database.dump'),'corrupt');
+    await fs.writeFile(path.join(root,'initial-backup.dump'),'manual');
+    await manager.create();
+    await manager.prune({keep:1,apply:true});
+    assert.equal((await manager.list()).length,2);
+    assert.equal(await fs.readFile(path.join(root,'initial-backup.dump'),'utf8'),'manual');
+});

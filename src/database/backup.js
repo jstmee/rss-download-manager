@@ -40,7 +40,16 @@ function createBackupManager({ root, env, run = runUtility }) {
         await run('pg_restore', ['--exit-on-error', '--file', process.platform === 'win32' ? 'NUL' : '/dev/null', file], env);
         return metadata;
     }
-    async function create() {
+    async function locked(operation) {
+        await fs.mkdir(root, { recursive: true });
+        const lock = path.join(root, ".backup-lock");
+        try { await fs.mkdir(lock); } catch (error) {
+            if (error.code === "EEXIST") throw new Error("Backup directory is locked; check for running backup commands");
+            throw error;
+        }
+        try { return await operation(); } finally { await fs.rmdir(lock); }
+    }
+    async function createUnlocked() {
         await fs.mkdir(root, { recursive: true });
         const createdAt = new Date().toISOString();
         const id = `backup-${createdAt.replace(/[-:.]/g, '')}-${randomUUID()}`;
@@ -77,6 +86,25 @@ function createBackupManager({ root, env, run = runUtility }) {
         await run('pg_restore', ['--no-password', '--host', env.PGHOST, '--port', env.PGPORT, '--username', env.PGUSER, '--dbname', target, '--exit-on-error', '--single-transaction', file], { ...env, PGDATABASE: target });
         return { ...metadata, restoredTo: target };
     }
-    return { create, list, verify, restore };
+    async function pruneUnlocked({ keep = 7, apply = false } = {}) {
+        if (!Number.isSafeInteger(keep) || keep < 1) throw new Error('Invalid retention count');
+        const entries = await list();
+        const valid = [];
+        for (const entry of entries) {
+            if (entry.status) continue;
+            try { valid.push(await verify(entry.id)); } catch { /* preserve invalid backups */ }
+        }
+        const candidates = valid.slice(keep).map(entry => entry.id);
+        if (apply) for (const id of candidates) {
+            const directory = path.join(root, id);
+            const names = (await fs.readdir(directory)).sort();
+            if (names.join(',') !== 'database.dump,metadata.json') throw new Error('Unexpected backup directory contents');
+            await fs.unlink(path.join(directory, 'database.dump'));
+            await fs.unlink(path.join(directory, 'metadata.json'));
+            await fs.rmdir(directory);
+        }
+        return { keep, apply, candidates };
+    }
+    return { create: () => locked(createUnlocked), list, verify: id => locked(() => verify(id)), restore: (id,target) => locked(() => restore(id,target)), prune: options => locked(() => pruneUnlocked(options)) };
 }
 module.exports = { createBackupManager };

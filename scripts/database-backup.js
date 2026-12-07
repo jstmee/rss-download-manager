@@ -3,7 +3,7 @@ const dotenv = require('dotenv');
 const { createBackupManager } = require('../src/database/backup');
 async function main() {
     const [command, id, target, ...extra] = process.argv.slice(2);
-    if (extra.length || !['create','list','verify','restore'].includes(command) || (command === 'restore' ? !id || !target : target || (command === 'verify' ? !id : !!id))) throw new Error('Usage: database-backup.js create|list|verify BACKUP_ID|restore BACKUP_ID RECOVERY_DATABASE');
+    if (extra.length || !['create','list','verify','restore','prune','daily'].includes(command) || (command === 'restore' ? !id || !target : target || (command === 'verify' ? !id : command === 'prune' ? !!id && id !== 'confirm' : !!id))) throw new Error('Usage: database-backup.js create|list|verify BACKUP_ID|restore BACKUP_ID RECOVERY_DATABASE');
     if (process.env.NODE_ENV === 'test') throw new Error('Backup CLI is disabled in test mode');
     const root = path.resolve(__dirname, '..');
     const { parsed, error } = dotenv.config({ path: path.join(root, '.env'), quiet: true });
@@ -17,7 +17,13 @@ async function main() {
     delete env.PGSERVICE;
     delete env.PGSERVICEFILE;
     const manager = createBackupManager({ root: parsed.DB_BACKUP_DIRECTORY ? path.resolve(root, parsed.DB_BACKUP_DIRECTORY) : path.join(root, 'backups', 'database'), env });
-    if (command === 'restore') console.log(JSON.stringify(await manager.restore(id, target), null, 2));
+    const keep = Number(parsed.DB_BACKUP_KEEP || '7');
+    if (['prune','daily'].includes(command) && (!Number.isSafeInteger(keep) || keep < 1)) throw new Error('Invalid DB_BACKUP_KEEP');
+    if (command === 'daily') {
+        console.log(JSON.stringify(await manager.create(), null, 2));
+        console.log(JSON.stringify(await manager.prune({keep, apply:true}), null, 2));
+    } else if (command === 'prune') console.log(JSON.stringify(await manager.prune({keep, apply:id === 'confirm'}), null, 2));
+    else if (command === 'restore') console.log(JSON.stringify(await manager.restore(id, target), null, 2));
     else if (command === 'list') console.table(await manager.list());
     else console.log(JSON.stringify(await (command === 'create' ? manager.create() : manager.verify(id)), null, 2));
 }
