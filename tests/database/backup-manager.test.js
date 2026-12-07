@@ -34,3 +34,28 @@ test('Backup manager does not publish failed archive', async t => {
     assert.deepEqual(await manager.list(), []);
     assert.deepEqual(await fs.readdir(root), []);
 });
+test('Restore verifies archive and targets only recovery database', async t => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rss-restore-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const env = { PGHOST:'localhost', PGPORT:'5432', PGUSER:'rss_app', PGDATABASE:'rss_download_manager_dev', PGPASSWORD:'synthetic' };
+    const calls = [];
+    const manager = createBackupManager({root,env,run:async (program,args,childEnv) => {
+        calls.push({program,args,childEnv});
+        if (program === 'pg_dump') await fs.writeFile(args.at(-1),'synthetic archive');
+    }});
+    const {id} = await manager.create();
+    await assert.rejects(manager.restore(id,env.PGDATABASE), /Invalid recovery/);
+    await assert.rejects(manager.restore(id,'rss_download_manager_test'), /Invalid recovery/);
+    const target = 'rss_download_manager_recovery_check';
+    const result = await manager.restore(id,target);
+    assert.equal(result.restoredTo,target);
+    assert.equal(calls.at(-1).childEnv.PGDATABASE,target);
+    assert.ok(calls.at(-1).args.includes('--single-transaction'));
+    assert.ok(!calls.at(-1).args.includes('--clean'));
+    assert.ok(!calls.at(-1).args.includes('--create'));
+    assert.ok(!calls.at(-1).args.includes(env.PGPASSWORD));
+    await fs.writeFile(path.join(root,id,'database.dump'),'corrupted');
+    const count = calls.length;
+    await assert.rejects(manager.restore(id,target), /checksum/);
+    assert.equal(calls.length,count);
+});

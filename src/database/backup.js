@@ -68,6 +68,15 @@ function createBackupManager({ root, env, run = runUtility }) {
         }
         return results;
     }
-    return { create, list, verify };
+    async function restore(id, target) {
+        // Only explicitly named, pre-created recovery databases are allowed.
+        if (!/^rss_download_manager_recovery(?:_[a-z0-9_]+)?$/.test(target) || target === env.PGDATABASE) throw new Error('Invalid recovery database');
+        const metadata = await verify(id);
+        const { file } = await read(id);
+        // No --clean or --create: existing objects must never be overwritten.
+        await run('pg_restore', ['--no-password', '--host', env.PGHOST, '--port', env.PGPORT, '--username', env.PGUSER, '--dbname', target, '--exit-on-error', '--single-transaction', file], { ...env, PGDATABASE: target });
+        return { ...metadata, restoredTo: target };
+    }
+    return { create, list, verify, restore };
 }
 module.exports = { createBackupManager };

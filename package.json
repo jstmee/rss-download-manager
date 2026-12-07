@@ -51,7 +51,8 @@
     "retry-scheduled": "node src/management/index.js retry-scheduled",
     "db:backup": "node scripts/database-backup.js create",
     "db:backup:list": "node scripts/database-backup.js list",
-    "db:backup:verify": "node scripts/database-backup.js verify"
+    "db:backup:verify": "node scripts/database-backup.js verify",
+    "db:backup:restore": "node scripts/database-backup.js restore"
   },
   "keywords": [],
   "type": "commonjs",
