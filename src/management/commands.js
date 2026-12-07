@@ -1,3 +1,4 @@
+const {bulkRetry} = require('./bulkRetry');
 const collections = require('./collections');
 const eligibility = require('./eligibility');
 const catalog = require('./catalog');
@@ -23,7 +24,13 @@ function pagination(args) {
 }
 async function execute(argv, db) {
     const [command='help',...args] = argv;
-    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help+'\nProvider: provider-health | pause-provider CODE | resume-provider CODE';
+    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help+'\nProvider: provider-health | pause-provider CODE | resume-provider CODE\nBulk retry: retry-failed [confirm] | retry-provider CODE [confirm]';
+    if(command==='retry-failed' || command==='retry-provider') {
+        const scoped=command==='retry-provider';
+        const required=scoped?1:0;
+        if(args.length<required || args.length>required+1 || (args.length===required+1 && args[required]!=='confirm') || (scoped && !args[0].trim())) throw new Error('Usage: retry-failed [confirm] | retry-provider CODE [confirm]');
+        return bulkRetry({provider:scoped?args[0]:null,confirm:args.length===required+1},db);
+    }
     if(command==='provider-health' && !args.length) return (await db.query('SELECT code,circuit_state,circuit_failures,circuit_cooldown,circuit_until,circuit_reason FROM hosts ORDER BY code')).rows;
     if(['pause-provider','resume-provider'].includes(command) && args.length===1) {
         const action=client=>require('../database/repositories/providerHealth').setPaused(client,args[0],command==='pause-provider');
