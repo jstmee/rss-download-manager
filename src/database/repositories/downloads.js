@@ -298,7 +298,8 @@ async function claimNextDownloadJob(
         `
         SELECT
             dj.id AS job_id,
-            p.id AS post_id
+            p.id AS post_id,
+            h.id AS host_id
 
         FROM download_jobs AS dj
 
@@ -313,6 +314,7 @@ async function claimNextDownloadJob(
           AND h.enabled = TRUE
 
           AND h.automatic_download_enabled = TRUE
+          AND (h.circuit_state='closed' OR (h.circuit_state='open' AND h.circuit_until<=clock_timestamp()) OR (h.circuit_state='half_open' AND NOT EXISTS (SELECT 1 FROM download_jobs active WHERE active.claim_token=h.circuit_trial AND active.status='downloading' AND active.lease_expires_at>clock_timestamp())))
 
           AND (
               dj.status = 'queued'
@@ -370,6 +372,7 @@ async function claimNextDownloadJob(
     }
 
     const claimToken = randomUUID();
+    if (!await require('./providerHealth').reserveTrial(db,candidate.rows[0].host_id,claimToken)) return null;
 
     const result = await db.query(
         `

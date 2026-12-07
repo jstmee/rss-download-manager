@@ -23,7 +23,12 @@ function pagination(args) {
 }
 async function execute(argv, db) {
     const [command='help',...args] = argv;
-    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help;
+    if(command==='help') return help+'\n'+catalog.help+'\n'+collections.help+'\nProvider: provider-health | pause-provider CODE | resume-provider CODE';
+    if(command==='provider-health' && !args.length) return (await db.query('SELECT code,circuit_state,circuit_failures,circuit_cooldown,circuit_until,circuit_reason FROM hosts ORDER BY code')).rows;
+    if(['pause-provider','resume-provider'].includes(command) && args.length===1) {
+        const action=client=>require('../database/repositories/providerHealth').setPaused(client,args[0],command==='pause-provider');
+        return db===require('../database/pool') ? require('../database/transaction').withTransaction(action) : action(db);
+    }
     if(collections.names.includes(command)) return collections.execute(command,args,db,id,pagination);
     if(catalog.names.includes(command)) return catalog.execute(command,args,db,id);
     if(command==='stats' && !args.length) {

@@ -1,3 +1,4 @@
+const { reportOutcome } = require('../database/repositories/providerHealth');
 const { recoverStagedFile, copyPartialSnapshot } = require('./stagedRecovery');
 const { describeDownloadFailure } = require('./downloadFailure');
 const fs = require('node:fs/promises');
@@ -98,14 +99,20 @@ async function runStagingPilot({ config, workerId, locations, signal }, { downlo
             staged++;
             console.log(`Staged file ${file.id}: ${result.size} bytes.`);
         }
+        await withTransaction(async db => {
         await failDownloadJob({ ...claim, errorCode: 'PILOT_AWAITING_PROMOTION',
-            errorMessage: 'Staging pilot finished; final promotion not implemented.', retryable: false });
+            errorMessage: 'Staging pilot finished; final promotion not implemented.', retryable: false }, db);
+        await reportOutcome(db,job,null);
+        });
         console.log(`Staged ${staged} file(s). Job held for promotion; post remains pending.`);
         return { status: "staged", jobId: job.id };
     } catch (error) {
         const failure = describeDownloadFailure(error, { interrupted: signal.aborted });
         if (!heartbeat.getError()) {
-            await failDownloadJob({ ...claim, ...failure });
+            await withTransaction(async db => {
+                await failDownloadJob({ ...claim, ...failure }, db);
+                await reportOutcome(db,job,failure);
+            });
         }
         console.error(`Pilot stopped: ${failure.errorCode}: ${failure.errorMessage} (${staged} file(s) recorded).`);
         return { status: "failed", jobId: job.id, code: failure.errorCode };
