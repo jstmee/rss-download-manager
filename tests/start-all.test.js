@@ -38,3 +38,15 @@ test('already aborted starts nothing', async () => {
     assert.equal(await supervise(services, { spawn, signal: AbortSignal.abort() }), 0);
     assert.equal(children.length, 0);
 });
+
+test('monitor has no terminal input and logs to file; worker retains terminal', async () => {
+    const { children, spawn } = fixture();
+    const options = [];
+    const controller = new AbortController();
+    const result = supervise(services, { signal: controller.signal, monitorFd: 42, spawn: (...args) => { options.push(args[2]); return spawn(); } });
+    assert.deepEqual(options[0].stdio, ['ignore', 42, 42, 'ipc']);
+    assert.deepEqual(options[1].stdio, ['inherit', 'inherit', 'inherit', 'ipc']);
+    controller.abort();
+    for (const child of children) child.emit('close', 0, null);
+    assert.equal(await result, 0);
+});

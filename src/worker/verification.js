@@ -14,7 +14,8 @@ function createVerification({ env = process.env, input = process.stdin, output =
             await wait(seconds * 1000, undefined, { signal });
             return;
         }
-        const rl = createInterface({ input, output, terminal: Boolean(input.isTTY && output.isTTY) });
+        const rl = createInterface({ input, output, terminal: false });
+        let cleanup = () => {};
         try {
             await new Promise((resolve, reject) => {
                 const abort = () => reject(signal.reason);
@@ -35,7 +36,6 @@ function createVerification({ env = process.env, input = process.stdin, output =
         } finally { cleanup(); rl.close(); input.pause(); }
         signal.throwIfAborted();
     }
-    let cleanup = () => {};
     return { pause, get mode() { return mode; } };
 }
 module.exports = { createVerification };

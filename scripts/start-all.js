@@ -1,7 +1,9 @@
 const { fork } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
+const { openMonitorLog } = require('./terminal-logs');
 
-function supervise(services, { signal, spawn = fork } = {}) {
+function supervise(services, { signal, spawn = fork, monitorFd } = {}) {
     return new Promise(resolve => {
         const children = new Set();
         let stopping = false;
@@ -23,10 +25,13 @@ function supervise(services, { signal, spawn = fork } = {}) {
         }
         signal?.addEventListener('abort', stop, { once: true });
         if (signal?.aborted) stop();
-        for (const [file, args] of services) {
+        for (const [index, [file, args]] of services.entries()) {
             if (stopping) break;
             try {
-                const child = spawn(file, args, { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
+                const stdio = index === 0
+                    ? ['ignore', monitorFd ?? 'inherit', monitorFd ?? 'inherit', 'ipc']
+                    : ['inherit', 'inherit', 'inherit', 'ipc'];
+                const child = spawn(file, args, { stdio });
                 children.add(child);
                 child.on('error', () => { failed = true; stop(); });
                 child.once('close', (code, terminationSignal) => {
@@ -50,13 +55,21 @@ async function main() {
     const stop = () => controller.abort();
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
+    let log;
     try {
         const root = path.resolve(__dirname, '..');
+        const config = require('dotenv').parse(fs.readFileSync(path.join(root, '.env')));
+        const profile = process.env.RSS_PROFILE || config.RSS_PROFILE || 'main';
+        log = openMonitorLog(root, profile);
+        console.log(`Profile: ${profile}`);
+        console.log(`RSS monitor output: ${log.file}`);
+        console.log('Only the download worker uses this terminal.');
         process.exitCode = await supervise([
             [path.join(root, 'src/rss-monitor/index.js'), []],
             [path.join(root, 'src/worker/index.js'), ['--unified-loop']]
-        ], { signal: controller.signal });
+        ], { signal: controller.signal, monitorFd: log.fd });
     } finally {
+        if (log) fs.closeSync(log.fd);
         process.removeListener('SIGINT', stop);
         process.removeListener('SIGTERM', stop);
     }
