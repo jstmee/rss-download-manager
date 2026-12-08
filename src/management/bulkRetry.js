@@ -3,7 +3,7 @@ const {requestJobRetry} = require('../database/repositories/downloads');
 const {withRetryableTransaction} = require('../database/transaction');
 
 // Staged promotion holds are not failed network downloads.
-const eligible = `p.status='pending' AND j.status IN ('failed','partial','interrupted')
+const eligible = `(p.status='pending' OR (p.status='completed' AND j.is_redownload)) AND j.status IN ('failed','partial','interrupted')
     AND h.enabled AND h.automatic_download_enabled
     AND j.last_error_code IS DISTINCT FROM 'PILOT_AWAITING_PROMOTION'
     AND j.last_error_code IS DISTINCT FROM 'PILOT_PROMOTION_FAILED'

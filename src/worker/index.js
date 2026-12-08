@@ -37,11 +37,17 @@ async function main() {
             try {
                 locked = (await client.query("SELECT pg_try_advisory_lock(73001,2) AS locked")).rows[0].locked;
                 if (!locked) throw new Error("Another unified worker is running");
+                const cleanupMode = process.env.WORKER_STAGING_CLEANUP ?? 'automatic';
+                if (!['automatic','manual'].includes(cleanupMode)) throw Error('Invalid staging cleanup mode');
+                if (cleanupMode === 'automatic') {
+                    try { await cleanupCompletedJob(null, locations, controller.signal); }
+                    catch { console.warn('Startup staging cleanup deferred.'); }
+                }
                 const options = { config, workerId, locations, signal: controller.signal, verification };
                 const cycle = async opts => {
                     const recovered = await recoverBeforeWork(opts);
                     const result = recovered || await runWorkerCycle(opts);
-                    if (result.status === "completed" && result.jobId && !opts.signal.aborted) {
+                    if (cleanupMode === "automatic" && result.status === "completed" && result.jobId && !opts.signal.aborted) {
                         try { await cleanupCompletedJob(result.jobId, opts.locations, opts.signal); }
                         catch { console.warn("Staging cleanup deferred."); }
                     }

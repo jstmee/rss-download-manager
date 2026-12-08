@@ -36,8 +36,8 @@ async function hashFile(file, signal) {
 async function claimPilot(id, config) {
     return withTransaction(async db => {
         const post = (await db.query('SELECT p.* FROM posts p JOIN download_jobs j ON j.post_id=p.id WHERE j.id=$1 FOR UPDATE OF p', [id])).rows[0];
-        if (!post || post.status !== 'pending') throw new Error('Pending post required');
         const job = (await db.query('SELECT * FROM download_jobs WHERE id=$1 FOR UPDATE', [id])).rows[0];
+        if (!post || !job || (post.status !== 'pending' && !(post.status === 'completed' && job.is_redownload))) throw new Error('Eligible post required');
         if (job.status !== 'partial' || job.retry_mode !== 'manual' || !['PILOT_AWAITING_PROMOTION','PILOT_PROMOTION_FAILED'].includes(job.last_error_code)) throw new Error('Job is not a staged pilot');
         return (await db.query(`UPDATE download_jobs SET status='downloading', worker_id=$2, claim_token=$3, claimed_at=clock_timestamp(), heartbeat_at=clock_timestamp(), lease_expires_at=clock_timestamp()+$4::integer*interval '1 second', retry_mode=NULL,next_retry_at=NULL,updated_at=NOW() WHERE id=$1 RETURNING *`, [id,config.machineId+'-promotion-'+randomUUID(),randomUUID(),config.leaseSeconds])).rows[0];
     });
@@ -63,9 +63,10 @@ async function promoteStagedJob(id, { config = loadWorkerConfig(), locations: su
         const files = await listDownloadFiles(id);
         if (!files.length) throw new Error('No staged files');
         const post = (await pool.query('SELECT p.*,w.code AS website_code,f.code AS feed_code FROM posts p JOIN websites w ON w.id=p.website_id JOIN feeds f ON f.id=p.canonical_feed_id WHERE p.id=$1',[job.post_id])).rows[0];
-        const folder = post.folder_relative_path || generateFolderName({website:post.website_code,feedCode:post.feed_code,postId:post.external_post_id,title:post.original_title});
+        const baseFolder = (!job.is_redownload && post.folder_relative_path) || generateFolderName({website:post.website_code,feedCode:post.feed_code,postId:post.external_post_id,title:post.original_title});
+        const folder = job.is_redownload ? `redownload-job-${job.id}-${baseFolder}` : baseFolder;
         if (normalizeRelativePath(folder)!==folder || folder.includes('/')) throw new Error('Unsafe folder name');
-        if (post.storage_location_id && String(post.storage_location_id)!==String(downloads.id)) throw new Error('Different storage location');
+        if (!job.is_redownload && post.storage_location_id && String(post.storage_location_id)!==String(downloads.id)) throw new Error('Different storage location');
         for (const file of files) {
             heartbeat.assertOwnership();
             if (file.status==='completed') continue;
@@ -90,12 +91,14 @@ async function promoteStagedJob(id, { config = loadWorkerConfig(), locations: su
                 }
                 const conflicts=await db.query('SELECT id FROM posts WHERE storage_location_id=$1 AND lower(folder_relative_path)=lower($2) AND id<>$3',[downloads.id,folder,job.post_id]);
                 if(conflicts.rowCount) throw new Error('Folder already assigned');
-                if(!post.folder_relative_path) {
+                if(!post.folder_relative_path && !job.is_redownload) {
                     const existing=await fs.lstat(path.join(downloads.root_path,folder)).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
                     if(existing) throw new Error('Existing unassigned folder');
                 }
-                await assignPostFolder({postId:job.post_id,storageLocationId:downloads.id,relativePath:folder},db);
-                post.folder_relative_path=folder;
+                if (!job.is_redownload) {
+                    await assignPostFolder({postId:job.post_id,storageLocationId:downloads.id,relativePath:folder},db);
+                    post.folder_relative_path=folder;
+                }
                 return createStorageOperation({postId:job.post_id,fileId:file.id,operationType:'promote_file',sourceStorageLocationId:staging.id,sourceRelativePath:file.partial_relative_path,destinationStorageLocationId:downloads.id,destinationRelativePath:relative,expectedBytes:size,expectedSha256:sha256},db);
             });
             await withTransaction(async db=>{

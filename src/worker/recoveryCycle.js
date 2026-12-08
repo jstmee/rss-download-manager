@@ -19,9 +19,9 @@ async function recoverBeforeWork(options, dependencies = {}) {
 async function findPromotionHold(stagingId, downloadsId) {
     const pool = require('../database/pool');
     const result = await pool.query(`SELECT j.id FROM download_jobs j JOIN posts p ON p.id=j.post_id
-        WHERE p.status='pending' AND j.status='partial' AND j.retry_mode='manual'
+        WHERE (p.status='pending' OR (p.status='completed' AND j.is_redownload)) AND j.status='partial' AND j.retry_mode='manual'
           AND j.last_error_code='PILOT_AWAITING_PROMOTION'
-          AND (p.storage_location_id IS NULL OR p.storage_location_id=$2)
+          AND (j.is_redownload OR p.storage_location_id IS NULL OR p.storage_location_id=$2)
           AND EXISTS (SELECT 1 FROM download_files f WHERE f.job_id=j.id)
           AND NOT EXISTS (SELECT 1 FROM download_files f WHERE f.job_id=j.id AND f.status<>'completed'
             AND (f.partial_storage_location_id IS DISTINCT FROM $1 OR f.expected_bytes IS NULL

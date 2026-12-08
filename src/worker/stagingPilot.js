@@ -1,7 +1,8 @@
 const { reportOutcome } = require('../database/repositories/providerHealth');
 const { recoverStagedFile, copyPartialSnapshot } = require('./stagedRecovery');
 const { describeDownloadFailure } = require('./downloadFailure');
-const { getPostById } = require('../database/repositories/posts');
+const pool = require('../database/pool');
+const { makeJobFolder, ensureJobFolder } = require('./stagingPaths');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { withTransaction } = require('../database/transaction');
@@ -35,7 +36,8 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
             throw Object.assign(new Error('No supported Cloudfam links for this job.'), { code: 'PILOT_UNSUPPORTED_HOST' });
         }
         console.log(`Claimed job ${job.id}; ${links.length} link(s).`);
-        const post = await getPostById(job.post_id);
+        const post = (await pool.query('SELECT p.*, w.code AS website_code, f.code AS feed_code FROM posts p JOIN websites w ON w.id=p.website_id JOIN feeds f ON f.id=p.canonical_feed_id WHERE p.id=$1',[job.post_id])).rows[0];
+        const jobFolder = makeJobFolder(post, job.id);
         console.log(`Post: ${post.custom_title || post.original_title}\nPost URL: ${post.current_url || post.original_url}`);
         for (const [index, link] of links.entries()) {
             heartbeat.assertOwnership();
@@ -59,7 +61,8 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
             heartbeat.assertOwnership();
             const attempt = await startDownloadAttempt({ ...claim, fileId: file.id });
             // Separate directories fence filesystem writes from future claims.
-            const relativeDirectory = `job-${job.id}/${job.claim_token}/file-${file.id}`;
+            await ensureJobFolder(staging.root_path, jobFolder, post, job.id);
+            const relativeDirectory = `${jobFolder}/${job.claim_token}/file-${file.id}`;
             const directory = path.join(staging.root_path, relativeDirectory);
             await fs.mkdir(directory, { recursive: true });
             if (recovered?.partial) {

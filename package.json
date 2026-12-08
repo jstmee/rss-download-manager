@@ -61,7 +61,8 @@
     "db:backup:prune": "node scripts/database-backup.js prune",
     "db:backup:daily": "node scripts/database-backup.js daily",
     "profile": "node scripts/profile.js",
-    "setup": "node scripts/setup.js"
+    "setup": "node scripts/setup.js",
+    "config": "node scripts/config.js"
   },
   "keywords": [],
   "type": "commonjs",

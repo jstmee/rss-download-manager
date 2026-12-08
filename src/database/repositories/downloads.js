@@ -252,7 +252,7 @@ async function assignJobHost(
 
         WHERE dj.id = $1
           AND p.id = dj.post_id
-          AND p.status = 'pending'
+          AND (p.status = 'pending' OR (p.status = 'completed' AND dj.is_redownload))
           AND h.id = $2
           AND h.enabled = TRUE
           AND h.automatic_download_enabled = TRUE
@@ -310,7 +310,7 @@ async function claimNextDownloadJob(
         JOIN hosts AS h
             ON h.id = dj.host_id
 
-        WHERE p.status = 'pending'
+        WHERE (p.status = 'pending' OR (p.status = 'completed' AND dj.is_redownload))
 
           AND h.enabled = TRUE
 
@@ -414,7 +414,7 @@ async function claimNextDownloadJob(
         WHERE dj.id = $1
 
           AND p.id = dj.post_id
-          AND p.status = 'pending'
+          AND (p.status = 'pending' OR (p.status = 'completed' AND dj.is_redownload))
 
           AND h.id = dj.host_id
           AND h.enabled = TRUE
@@ -1178,7 +1178,7 @@ async function requestJobRetry(
 
     const postResult = await db.query(
         `
-        SELECT p.id, p.status
+        SELECT p.id, p.status, dj.is_redownload
 
         FROM posts AS p
 
@@ -1196,7 +1196,7 @@ async function requestJobRetry(
         return null;
     }
 
-    if (postResult.rows[0].status !== "pending") {
+    if (postResult.rows[0].status !== "pending" && !(postResult.rows[0].status === "completed" && postResult.rows[0].is_redownload)) {
         return null;
     }
 

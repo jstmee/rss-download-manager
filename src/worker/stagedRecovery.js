@@ -1,3 +1,4 @@
+const { validJobFolder } = require('./stagingPaths');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { loadMetadata } = require('../downloader/downloadMetadata');
@@ -12,7 +13,7 @@ async function recoverStagedFile(file, link, staging, { allowPartial = false } =
     }
     if (String(file.partial_storage_location_id) !== String(staging.id)) return reject();
     const parts = file.partial_relative_path.split('/');
-    if (parts.length !== 4 || parts[0] !== `job-${file.job_id}` ||
+    if (parts.length !== 4 || !validJobFolder(parts[0], file.job_id) ||
         !/^[0-9a-f-]{36}$/i.test(parts[1]) || parts[2] !== `file-${file.id}` ||
         parts[3] !== file.file_name || !parts[3] || /[\\/:\x00-\x1f]/.test(parts[3]) ||
         ['.', '..'].includes(parts[3])) return reject();

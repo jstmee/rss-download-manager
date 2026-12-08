@@ -1,3 +1,4 @@
+const { validJobFolder } = require('../../worker/stagingPaths');
 const pool = require("../pool");
 
 const {
@@ -622,7 +623,7 @@ async function setPartialFileLocation(
         const oldParts = previous.split('/');
         const newParts = normalized.split('/');
         if (oldParts.length !== 4 || newParts.length !== 4 ||
-            oldParts[0] !== `job-${jobId}` || newParts[0] !== oldParts[0] ||
+            !validJobFolder(oldParts[0], jobId) || !validJobFolder(newParts[0], jobId) ||
             !/^[0-9a-f-]{36}$/i.test(oldParts[1]) ||
             newParts[1] !== String(claimToken) ||
             oldParts[2] !== `file-${fileId}` || newParts[2] !== oldParts[2] ||

@@ -1486,6 +1486,9 @@ test("Automatic file promotion and job completion", async () => {
 
         assert.equal(committed.status, "committed");
 
+        // Availability can change after a successful, verified promotion.
+        await db.query("UPDATE file_locations SET status='missing' WHERE download_file_id=$1", [file.id]);
+
         const completedPost =
             await completion.completeAutomaticJob(
                 {

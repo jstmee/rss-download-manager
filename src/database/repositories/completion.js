@@ -469,17 +469,8 @@ async function completeAutomaticJob(
         db
     );
 
-    if (post.status !== "pending") {
-        throw new Error(
-            "Post is not pending."
-        );
-    }
-
-    const job = await requireActiveClaim(
-        jobId,
-        claimToken,
-        db
-    );
+    const job = await requireActiveClaim(jobId, claimToken, db);
+    if (post.status !== "pending" && !(post.status === "completed" && job.is_redownload)) throw new Error("Post is not eligible for completion.");
 
     const required = await db.query(
         `
@@ -495,7 +486,6 @@ async function completeAutomaticJob(
 
                 WHERE fl.download_file_id = df.id
                   AND fl.is_primary = TRUE
-                  AND fl.status = 'available'
             ) AS has_location
 
         FROM post_links AS pl
@@ -627,6 +617,8 @@ async function completeAutomaticJob(
         `,
         [jobId]
     );
+
+    if (job.is_redownload) return post;
 
     const result = await db.query(
         `
