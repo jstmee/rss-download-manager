@@ -59,7 +59,9 @@
     "db:backup:verify": "node scripts/database-backup.js verify",
     "db:backup:restore": "node scripts/database-backup.js restore",
     "db:backup:prune": "node scripts/database-backup.js prune",
-    "db:backup:daily": "node scripts/database-backup.js daily"
+    "db:backup:daily": "node scripts/database-backup.js daily",
+    "profile": "node scripts/profile.js",
+    "setup": "node scripts/setup.js"
   },
   "keywords": [],
   "type": "commonjs",

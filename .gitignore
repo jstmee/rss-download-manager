@@ -87,3 +87,6 @@ posts1.json
 /database-seed.json/backups/database/
 /database-seed.json
 /database-seed.json
+
+/.profiles/
+/profiles/

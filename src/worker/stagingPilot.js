@@ -1,6 +1,7 @@
 const { reportOutcome } = require('../database/repositories/providerHealth');
 const { recoverStagedFile, copyPartialSnapshot } = require('./stagedRecovery');
 const { describeDownloadFailure } = require('./downloadFailure');
+const { getPostById } = require('../database/repositories/posts');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { withTransaction } = require('../database/transaction');
@@ -12,7 +13,7 @@ const { setPartialFileLocation } = require('../database/repositories/storage');
 const { startJobHeartbeat } = require('./heartbeat');
 const { downloadCloudfam } = require('../downloader/cloudfamDownloader');
 
-async function runStagingPilot({ config, workerId, locations, signal, quietIdle = false }, { download = downloadCloudfam } = {}) {
+async function runStagingPilot({ config, workerId, locations, signal, quietIdle = false, verification }, { download = downloadCloudfam } = {}) {
     const staging = locations.find(row => row.purpose === 'staging');
     if (locations.length !== 2 || !staging || locations.some(row =>
         !row.enabled || row.availability_status !== 'online' ||
@@ -34,7 +35,9 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
             throw Object.assign(new Error('No supported Cloudfam links for this job.'), { code: 'PILOT_UNSUPPORTED_HOST' });
         }
         console.log(`Claimed job ${job.id}; ${links.length} link(s).`);
-        for (const link of links) {
+        const post = await getPostById(job.post_id);
+        console.log(`Post: ${post.custom_title || post.original_title}\nPost URL: ${post.current_url || post.original_url}`);
+        for (const [index, link] of links.entries()) {
             heartbeat.assertOwnership();
             const file = await withTransaction(async db => {
                 const file = await ensureDownloadFile({ ...claim, postLinkId: link.id }, db);
@@ -51,6 +54,9 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
                 console.log(`Reused staged file ${file.id}.`);
                 continue;
             }
+            console.log(`Download ${index + 1}/${links.length}: ${link.url}`);
+            await verification?.pause("Before download", heartbeat.signal);
+            heartbeat.assertOwnership();
             const attempt = await startDownloadAttempt({ ...claim, fileId: file.id });
             // Separate directories fence filesystem writes from future claims.
             const relativeDirectory = `job-${job.id}/${job.claim_token}/file-${file.id}`;
@@ -100,7 +106,9 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
                     status: 'succeeded', bytesAfter: result.size }, db);
             });
             staged++;
-            console.log(`Staged file ${file.id}: ${result.size} bytes.`);
+            console.log(`Downloaded: ${result.fileName} | ${result.size} bytes\nStaged at: ${result.filePath}`);
+            await verification?.pause("After download (staged; final promotion follows)", heartbeat.signal);
+            heartbeat.assertOwnership();
         }
         await withTransaction(async db => {
         await failDownloadJob({ ...claim, errorCode: 'PILOT_AWAITING_PROMOTION',

@@ -1,3 +1,4 @@
+const { createVerification } = require("./verification");
 const pool = require("../database/pool");
 const { randomUUID } = require("node:crypto");
 const { setTimeout: sleep } = require("node:timers/promises");
@@ -20,11 +21,13 @@ async function main() {
     }
     try {
         const config = loadWorkerConfig();
+        const verification = createVerification({ stop });
+        console.log(`Download verification mode: ${verification.mode}`);
         const workerId = `${config.machineId}-${randomUUID()}`;
         console.log(`Download worker: ${workerId}`);
         let locations = await initializeStorage(config);
         if (process.argv.includes("--stage-one")) {
-            const result = await runStagingPilot({ config, workerId, locations, signal: controller.signal });
+            const result = await runStagingPilot({ config, workerId, locations, signal: controller.signal, verification });
             if (result.status === "failed" && !controller.signal.aborted) process.exitCode = 1;
             return;
         }
@@ -34,7 +37,7 @@ async function main() {
             try {
                 locked = (await client.query("SELECT pg_try_advisory_lock(73001,2) AS locked")).rows[0].locked;
                 if (!locked) throw new Error("Another unified worker is running");
-                const options = { config, workerId, locations, signal: controller.signal };
+                const options = { config, workerId, locations, signal: controller.signal, verification };
                 const cycle = async opts => {
                     const recovered = await recoverBeforeWork(opts);
                     const result = recovered || await runWorkerCycle(opts);
