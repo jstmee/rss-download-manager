@@ -1,6 +1,6 @@
 # RSS Download Manager
 
-PostgreSQL-based RSS monitoring, automatic downloading and manual download tracking for files you own or are authorized to download. Current development version: 1.1.0; v2.0.0 release pending final verification.
+PostgreSQL-based RSS monitoring, automatic downloading and manual download tracking for files you own or are authorized to download. Version: 2.0.0-beta.1 (prerelease).
 
 ## Quick reference
 
@@ -23,51 +23,25 @@ Press Ctrl+C to stop services. Allow shutdown to finish before closing the termi
 
 1. Install Node.js 26 or later, npm, Git and PostgreSQL (including `psql`, `pg_dump`, `pg_restore` on PATH). PostgreSQL 19 was used in development.
 2. Clone your repository and check out the intended development or release branch. Run `npm ci` from its root (requires the committed lockfile), then `npx playwright install chromium`.
-3. Open `psql -U postgres` and create separate roles and databases. Execute each statement separately. Replace placeholder passwords with unique strong passwords; do not commit them.
+3. For a fresh installation without `.env`, run `npm run setup` and supply your PostgreSQL administrator credentials interactively. This creates the main database, application role, schema and local provisioning credentials. Do not copy `.env.example` before this fresh setup: an existing `.env` is treated as an already configured database. Existing installations can retain their configuration and run `npm run db:up` after backing up. Setup does not create the separate test database.
+
+4. For automated tests, create the dedicated test role and database using `psql -U postgres` (one statement at a time):
 
 ```sql
-CREATE ROLE rss_app LOGIN PASSWORD 'REPLACE_APP_PASSWORD';
 CREATE ROLE rss_test LOGIN PASSWORD 'REPLACE_TEST_PASSWORD';
-CREATE DATABASE rss_download_manager_dev OWNER rss_app ENCODING 'UTF8';
 CREATE DATABASE rss_download_manager_test OWNER rss_test ENCODING 'UTF8';
-REVOKE CONNECT ON DATABASE rss_download_manager_dev FROM PUBLIC;
 REVOKE CONNECT ON DATABASE rss_download_manager_test FROM PUBLIC;
 ```
 
-4. Create `.env` in the project root:
-
-```dotenv
-PGHOST=localhost
-PGPORT=5432
-PGDATABASE=rss_download_manager_dev
-PGUSER=rss_app
-PGPASSWORD=REPLACE_APP_PASSWORD
-WORKER_MACHINE_ID=local-windows-01
-WORKER_DOWNLOAD_DIRECTORY=./downloads
-WORKER_STAGING_DIRECTORY=./downloads-staging
-WORKER_POLL_INTERVAL_MS=5000
-WORKER_LEASE_SECONDS=120
-WORKER_HEARTBEAT_INTERVAL_MS=30000
-RSS_POLL_INTERVAL_MS=10000
-RSS_FETCH_TIMEOUT_MS=30000
-RSS_MAX_CONCURRENT_FEEDS=3
-RSS_MAX_POSTS_PER_FEED=20
-RSS_MAX_RESPONSE_BYTES=5242880
-DB_BACKUP_KEEP=7
-```
-
-Use separate download and staging directories on the same filesystem for hardlink promotion. Keep the machine ID and registered roots stable. Do not change them while jobs are active. Optional `DB_BACKUP_DIRECTORY` overrides the default `backups/database`.
-
-5. Create `.env.test` with the same connection keys but `PGDATABASE=rss_download_manager_test`, `PGUSER=rss_test`, and the test password. Never use the live database for tests.
+Create `.env.test` with PGHOST, PGPORT, PGDATABASE=rss_download_manager_test, PGUSER=rss_test and PGPASSWORD. Then run:
 
 ```cmd
 npm run db:check
-npm run db:up
 npm run db:test:check
 npm run db:test:up
 ```
 
-These are schema migrations, not imports of the old JSON data. Keep old files and databases separately. Do not run `db:down` as a routine recovery command.
+Keep staging and final directories on the same filesystem for hardlink promotion. Do not change registered roots while jobs are active. No legacy JSON data import is required.
 
 ## Configure websites and hosts
 
@@ -91,6 +65,8 @@ UPDATE hosts SET automatic_download_enabled = true, priority = 1 WHERE code = 'c
 ```
 
 Run `npm run manage -- refresh-hosts` afterward. Other providers should remain manual-only unless an appropriate downloader is implemented. The existing `db:seed` command can also populate the catalog from local seed configuration; consult the actual `scripts/seed-database.js` for its format. Never commit real seed URLs or credentials. Feed polling intervals are seconds, distinct from the scheduler polling interval in `.env`.
+
+For interactive setup, run `npm run manage -- add-feed` or `npm run manage -- add-website` without arguments.
 
 Other catalog commands (prefix each with `npm run manage --`): `enable-feed ID`, `disable-feed ID`, `enable-host ID`, `disable-host ID`, `add-domain HOST_ID DOMAIN`, `refresh-hosts`. For website domain migration use the existing `db:migrate-domain` workflow with complete feed mappings; do not create a duplicate website merely because its domain changes.
 
@@ -137,15 +113,35 @@ Most list commands accept limit and offset (default 100 and 0). Numeric IDs in p
 
 ## Manual downloads
 
-Download authorized files using any available host. Use `storage` to find the registered storage ID. Place files within that location and use paths relative to its root:
+Run `npm run manage -- manual-queue` in a separate terminal while `npm run all` is running. The queue displays pending posts, excluding actively downloading posts, with database pagination and oldest-first ordering. Use arrow keys and Enter, or numbered selection. N/P change pages, G jumps to a page, / searches, F filters, L selects 10/20/50 rows, R refreshes and Q quits.
+
+In post details, choose a numbered link to open it, O to open the original post, H to open available links from a host, C to create/open the normal download folder, M to confirm completion, U to release a reservation, N/P to navigate within the current page and B to return. Opening download links or creating a folder reserves the post persistently; viewing details or opening the original post does not. Reservations have no expiry. Use the reserved filter to find them again. If browser opening fails, release the reservation manually if appropriate.
+
+Paste manually downloaded files into the created folder if desired. Confirm only after downloading the entire post. No file registration or folder is required for completion:
 
 ```cmd
-npm run manage -- storage
-npm run manage -- register-file example_149842 1 "example-folder/file.zip"
 npm run manage -- complete-manual example_149842 confirm
 ```
 
-Alternatively use `register-folder example_149842 1 "example-folder"` for a folder, instead of registering its files individually. Verify that all intended files are present before confirming completion. Registration checks paths, file sizes and hashes; active downloads must not be modified manually. Do not move files behind the database's back.
+Completion cancels unfinished jobs, clears the reservation and preserves history. Active automatic jobs and unfinished storage operations can block completion. Completion is a user assertion, not a file integrity check. Optional registration and import commands remain available; see COMMANDS.md. Deleting a downloaded file does not reset completion. Use explicit redownload if needed.
+
+## Profiles and settings
+
+```cmd
+npm run profile -- list
+npm run profile -- create testing --copy-config main
+npm run profile -- use testing
+npm run profile -- info testing
+npm run config -- show
+npm run config -- set download-mode automatic
+npm run config -- set download-delay 60
+```
+
+Profiles require one-time setup provisioning. Stop services and management sessions before switching or changing settings. A copied catalog does not copy post history. Profiles have separate databases and download/staging paths; the Cloudfam browser profile is shared, so do not run simultaneous workers across profiles. Combined startup writes monitor output to `logs/<profile>/rss-monitor.log` and leaves worker prompts in the terminal.
+
+Worker modes: manual (Enter before/after files, A enables automatic for this session, Q stops), delayed (waits configured seconds), automatic (no prompts). The disk buffer is set directly in the active `.env` using `WORKER_DISK_BUFFER_GIB` (integer 0–1024). Code default is 5 GiB; the supplied example sets 15 GiB. The worker checks remaining bytes plus buffer before writing, and accounts for recovery copies. Insufficient space schedules a retry after 60 seconds; other eligible jobs may proceed. This is not a guarantee against concurrent disk consumption. Cross-drive promotion is unsupported.
+
+Staging cleanup defaults to automatic; use `npm run config -- set staging-cleanup manual` to disable automatic cleanup. Stop services before `npm run manage -- cleanup-staging` (preview) or `npm run manage -- cleanup-staging confirm`. Only verified committed staging copies are eligible; unresolved partial data is retained.
 
 ## Collections
 
@@ -249,4 +245,4 @@ Only safe example configuration should be tracked. This check does not inspect G
 
 ## Release status and deferred work
 
-Core live RSS and download functionality, permanent dead-link handling and idle logging have been verified. Final full regression, active-download graceful shutdown and legacy module removal remain outstanding. Physical file organization, collection suggestions, archive creation/passwords, BLAKE3, Telegram/cloud uploads, dashboard and cloud deployment are deferred. Do not use the legacy release script to publish v2.0.0 until its behaviour has been reviewed.
+This is a beta, not a stable release. Earlier user-reported tests passed for core downloads, resume, manual confirmation, chronological claiming and disk-space calculations. Final regression on this exact snapshot, live manual/automatic concurrency, simultaneous reservation race verification, active-download graceful shutdown, fresh installation and profile-specific restore remain unverified. Physical file organization, collection suggestions, archive creation/passwords, BLAKE3, Telegram/cloud uploads, dashboard and cloud deployment are deferred. Do not use `npm run release`: its legacy archive allowlist omits migrations and scripts. Use a Git tag and GitHub source archive instead. See COMMANDS.md for the full command inventory.
