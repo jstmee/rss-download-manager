@@ -4,10 +4,12 @@ const path = require("node:path");
 const { fetch } = require("undici");
 const { createHttpAgent } = require("./httpAgent");
 
+const { requireDiskSpace } = require("./diskSpace");
 const { DownloadError } = require("./downloadErrors");
 const { classifyHttpError } = require("./httpErrors");
 const { classifyNetworkError } = require("./networkErrors");
 
+const { createProgressCheckpoint } = require("./progressCheckpoint");
 const { Readable, Transform } = require("node:stream");
 
 const { pipeline } = require("node:stream/promises");
@@ -107,8 +109,9 @@ async function finalizeDownload(
   };
 }
 
-async function downloadFile(url, destination, options = {}) {
-  const { sourceUrl, signal, retainMetadata = false } = options;
+async function downloadFile(url, destination, options = {}, dependencies = {}) {
+  const { sourceUrl, signal, retainMetadata = false, onProgress, diskBufferBytes } = options;
+  const checkpoint = createProgressCheckpoint(onProgress);
 
   if (!sourceUrl) {
     throw new Error("Original source URL is required.");
@@ -173,7 +176,7 @@ async function downloadFile(url, destination, options = {}) {
     console.log("Existing partial data:", formatBytes(initialBytes));
   }
 
-  const httpAgent = createHttpAgent();
+  const httpAgent = (dependencies.createHttpAgent || createHttpAgent)();
 
   let response;
 
@@ -242,12 +245,20 @@ async function downloadFile(url, destination, options = {}) {
       totalBytes = contentLength;
     }
 
+    if (diskBufferBytes !== undefined) {
+      await requireDiskSpace(path.dirname(finalPath), totalBytes - initialBytes, diskBufferBytes);
+      signal?.throwIfAborted();
+    }
+
     metadata = await saveMetadata(finalPath, {
       sourceUrl,
       fileName,
       totalBytes,
       etag,
     });
+
+    const snapshot = downloadedBytes => ({ fileName, totalBytes, etag, downloadedBytes });
+    await checkpoint(snapshot(initialBytes), true);
 
     if (partialStats && initialBytes === totalBytes) {
       await response.body.cancel();
@@ -264,6 +275,7 @@ async function downloadFile(url, destination, options = {}) {
 
     let receivedBytes = 0;
 
+    const output = fs.createWriteStream(tempPath, { flags: partialStats ? "a" : "wx" });
     const progressStream = new Transform({
       transform(chunk, encoding, callback) {
         receivedBytes += chunk.length;
@@ -274,7 +286,9 @@ async function downloadFile(url, destination, options = {}) {
 
         tracker.update(chunk.length);
 
-        callback(null, chunk);
+        checkpoint(snapshot(initialBytes + output.bytesWritten)).then(
+          () => callback(null, chunk), callback
+        );
       },
     });
 
@@ -283,12 +297,11 @@ async function downloadFile(url, destination, options = {}) {
     await pipeline(
       Readable.fromWeb(response.body),
       progressStream,
-      fs.createWriteStream(tempPath, {
-        flags: partialStats ? "a" : "wx",
-      }),
+      output,
       { signal },
     );
 
+    await checkpoint(snapshot(initialBytes + output.bytesWritten), true);
     tracker.finish();
 
     return await finalizeDownload(

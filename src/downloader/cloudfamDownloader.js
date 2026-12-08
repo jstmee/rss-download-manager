@@ -2,6 +2,8 @@ const path = require("node:path");
 
 const { resolveCloudfamUrl, validateSourceUrl } = require("./cloudfam");
 
+const { createHttpAgent } = require("./httpAgent");
+
 const { downloadFile } = require("./httpDownloader");
 
 const { executeWithRetry } = require("./downloadRetry");
@@ -14,6 +16,9 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
     retries = 5,
     maxUrlRenewals = 2,
     retainMetadata = false,
+    onProgress,
+    expectedFileName,
+    diskBufferBytes,
   } = options;
 
   sourceUrl = validateSourceUrl(sourceUrl);
@@ -30,10 +35,13 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
       if (!details) {
         console.log("Obtaining signed download URL...");
 
-        details = await resolveCloudfamUrl(sourceUrl);
+        details = await resolveCloudfamUrl(sourceUrl, { signal });
 
         signal?.throwIfAborted();
 
+        if (expectedFileName && details.fileName !== expectedFileName) {
+          throw new DownloadError("Filename changed during recovery.", { code: "FILENAME_MISMATCH" });
+        }
         if (originalFileName === null) {
           originalFileName = details.fileName;
 
@@ -50,7 +58,9 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
           sourceUrl,
           signal,
           retainMetadata,
-        });
+          onProgress,
+          diskBufferBytes,
+        }, { createHttpAgent: () => createHttpAgent({ publicOnly: true }) });
       } catch (error) {
         if (signal?.aborted) {
           throw error;

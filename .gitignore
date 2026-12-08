@@ -79,3 +79,16 @@ posts1.json
 /downloads-staging/
 /data/manifests/
 /data/transactions/
+
+# Local database backups and exports
+*.dump
+/database-schema.sql
+/domain-change.json
+/database-seed.json/backups/database/
+/database-seed.json
+/database-seed.json
+
+/.profiles/
+/profiles/
+
+*.zip

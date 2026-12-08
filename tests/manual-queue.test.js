@@ -1,0 +1,8 @@
+const test=require('node:test');const assert=require('node:assert/strict');
+const {queryParts,pagePosts,safeUrl}=require('../src/management/manualQueue');
+test('filters are parameterized and active posts excluded',()=>{const q=queryParts({filter:'failed',search:"x' OR true",feed:'feed',host:'host'});assert.match(q.where,/NOT EXISTS/);assert.ok(!q.where.includes("x' OR true"));assert.deepEqual(q.values,['failed',"x' OR true",'feed','host']);});
+test('pagination clamps page and uses oldest first',async()=>{const calls=[];const db={query:async(sql,values)=>{calls.push({sql,values});return {rows:calls.length===1?[{n:'200'}]:[]};}};const r=await pagePosts(db,{page:99,size:10});assert.equal(r.page,20);assert.deepEqual(calls[1].values,[10,190]);assert.match(calls[1].sql,/published_at ASC NULLS LAST/);});
+test('browser target rejects unsafe schemes and credentials',()=>{assert.throws(()=>safeUrl('file:///C:/test'));assert.throws(()=>safeUrl('https://user:pass@example.com'));assert.equal(safeUrl('https://example.com/a'),'https://example.com/a');});
+const {renderPage,fit}=require('../src/management/manualQueue');
+test('rendered list shows page and selected row, strips control characters',()=>{const text=renderPage({total:200,page:2,pages:20,rows:[{original_title:'A\x1b[2J',job_status:'failed',published_at:'2026-12-01'}]},{filter:'all',search:''},0,100);assert.match(text,/Page 2\/20/);assert.match(text,/❯/);assert.match(text,/2026-12-01/);assert.ok(!text.includes('\x1b'));});
+test('long titles truncate and empty pages render',()=>{assert.equal(fit('abcdefgh',5),'abcd…');assert.match(renderPage({total:0,page:1,pages:1,rows:[]},{filter:'all'}),/No matching/);});

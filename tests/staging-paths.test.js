@@ -1,0 +1,11 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const os=require('node:os');
+const {validJobFolder,makeJobFolder,ensureJobFolder,removeJobInfoIfEmpty}=require('../src/worker/stagingPaths');
+const post={website_code:'example',feed_code:'latest',external_post_id:'123',original_title:'Example title',original_url:'https://example.com/topic/123/'};
+test('Legacy and readable paths accepted only for matching job',()=>{assert.equal(validJobFolder('job-12',12),true);assert.equal(validJobFolder('example_latest_123_Example_job-12',12),true);for(const x of ['job-13','../x_job-12','x\\y_job-12','x_job-123','x:foo_job-12'])assert.equal(validJobFolder(x,12),false);});
+test('Folder uses final naming convention',()=>assert.equal(makeJobFolder(post,12),'example_latest_123_Example_job-12'));
+test('Creating staging folder writes no post metadata',async t=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'staging-name-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const name=makeJobFolder(post,12);const dir=await ensureJobFolder(root,name,post,12);await ensureJobFolder(root,name,post,12);assert.deepEqual(await fs.readdir(dir),[]);});
+test('Legacy info cleanup preserves active claim directories',async t=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'staging-name-'));t.after(()=>fs.rm(root,{recursive:true,force:true}));const name=makeJobFolder(post,12);const dir=await ensureJobFolder(root,name,post,12);const info=path.join(dir,'post-info.json');await fs.writeFile(info,JSON.stringify({version:1,jobId:'12'}));await fs.mkdir(path.join(dir,'claim'));await removeJobInfoIfEmpty(root,name,12);await fs.stat(info);await fs.rmdir(path.join(dir,'claim'));await removeJobInfoIfEmpty(root,name,12);assert.deepEqual(await fs.readdir(dir),[]);});

@@ -1,789 +1,248 @@
 # RSS Download Manager
 
-**Version:** 1.0.0  
-**Platform:** Windows  
-**Runtime:** Node.js 26+  
-**Language:** JavaScript (CommonJS)
+PostgreSQL-based RSS monitoring, automatic downloading and manual download tracking for files you own or are authorized to download. Version: 2.0.0-beta.1 (prerelease).
 
-## 1. Overview
+## Quick reference
 
-RSS Download Manager is a lightweight command-line application for continuously monitoring multiple RSS feeds, extracting download links, organizing posts and maintaining permanent download history.
+Run commands from the project directory in Windows CMD.
 
-The application uses manual downloading in version 1.0.0. It discovers posts, organizes their links and creates download folders. The user downloads the files and confirms completion through the command-line interface.
-
-No database server, web server or browser automation is required.
-
-## 2. Features
-
-- Monitor multiple RSS feeds.
-- Capture existing posts during startup.
-- Discover new posts at configurable intervals.
-- Prevent duplicate posts across feeds and application restarts.
-- Preserve posts that disappear from RSS feeds.
-- Extract and group download links by hosting provider.
-- Prioritize a preferred download host.
-- Preserve unknown external links.
-- Support posts containing multiple download parts.
-- Process pending posts from oldest to newest.
-- Generate Windows-compatible download folders.
-- Verify download folders before marking posts completed.
-- Skip posts temporarily.
-- Permanently ignore unwanted posts.
-- Reactivate dead-link posts when new supported links appear.
-- Maintain permanent JSON-based download history.
-- Prevent simultaneous application instances.
-- Provide timestamped backups with SHA-256 verification.
-- Support safe download history restoration.
-- Maintain application logs.
-- Handle graceful shutdown.
-
-## 3. Requirements
-
-- Windows 10 or later.
-- Node.js 26 or later.
-- npm.
-- Internet connection.
-- Sufficient storage for downloaded files.
-
-Check your installed versions:
-
-```cmd
-node --version
-npm --version
-```
-
-## 4. Installation
-
-Open a terminal inside the project directory.
-
-Install dependencies:
-
-```cmd
-npm ci
-```
-
-Create a configuration file if one does not already exist:
-
-```cmd
-if not exist config.json copy config.example.json config.json
-```
-
-Edit the configuration:
-
-```cmd
-code config.json
-```
-
-Replace the example RSS URLs with your actual RSS feed URLs.
-
-Validate the configuration:
-
-```cmd
-npm run check
-```
-
-Start the application:
-
-```cmd
-npm start
-```
-
-The application initializes its storage and runtime directories as needed.
-
-## 5. Configuration
-
-The application reads its settings from `config.json`.
-
-Example:
-
-```json
-{
-    "rssFeeds": [
-        "https://example.com/feed1.xml",
-        "https://example.com/feed2.xml"
-    ],
-    "preferredHost": "cloudfam",
-    "supportedHosts": {
-        "cloudfam": ["cloudfam.io"],
-        "upfiles": ["upfiles.com"],
-        "krakenfiles": ["krakenfiles.com"],
-        "torupload": ["d.torupload.com"],
-        "thedatingguide": ["thedatingguide.site"],
-        "myupload": ["myupload.us"],
-        "flash-files": ["flash-files.com"]
-    },
-    "checkIntervalMinutes": 5,
-    "downloadDirectory": "./downloads",
-    "processingOrder": "oldest",
-    "emptyQueueBehavior": "wait",
-    "skippedPostsBehavior": "skip-session"
-}
-```
-
-### Configuration properties
-
-| Property | Description |
+| Command | Purpose |
 |---|---|
-| rssFeeds | RSS feed URLs to monitor |
-| preferredHost | Hosting provider displayed first |
-| supportedHosts | Mapping of hosting providers to supported domains |
-| checkIntervalMinutes | Waiting interval between RSS checks |
-| downloadDirectory | Directory used for downloaded files |
-| processingOrder | Pending post processing order |
-| emptyQueueBehavior | Behavior when no eligible posts remain |
-| skippedPostsBehavior | Behavior of temporarily skipped posts |
+| `npm run all` | Run monitor and worker together |
+| `npm start` | RSS monitor only |
+| `npm run worker` | Download worker only |
+| `npm run stats` | Post and job totals |
+| `npm run manage -- topic 149842` | Search external topic ID across websites |
+| `npm run manage -- topic example_149842` | Search a specific website |
+| `npm run manage -- help` | Management command reference |
+| `npm run backup` | Create database backup |
 
-### Adding RSS feeds
+Press Ctrl+C to stop services. Allow shutdown to finish before closing the terminal. The worker checks for jobs every five seconds by default, logging an idle message once per idle period. RSS monitoring continues independently of downloads.
 
-Add additional URLs to the rssFeeds array.
+## Fresh installation
 
-```json
-"rssFeeds": [
-    "https://example.com/feed1.xml",
-    "https://example.com/feed2.xml",
-    "https://example.com/feed3.xml"
-]
+1. Install Node.js 26 or later, npm, Git and PostgreSQL (including `psql`, `pg_dump`, `pg_restore` on PATH). PostgreSQL 19 was used in development.
+2. Clone your repository and check out the intended development or release branch. Run `npm ci` from its root (requires the committed lockfile), then `npx playwright install chromium`.
+3. For a fresh installation without `.env`, run `npm run setup` and supply your PostgreSQL administrator credentials interactively. This creates the main database, application role, schema and local provisioning credentials. Do not copy `.env.example` before this fresh setup: an existing `.env` is treated as an already configured database. Existing installations can retain their configuration and run `npm run db:up` after backing up. Setup does not create the separate test database.
+
+4. For automated tests, create the dedicated test role and database using `psql -U postgres` (one statement at a time):
+
+```sql
+CREATE ROLE rss_test LOGIN PASSWORD 'REPLACE_TEST_PASSWORD';
+CREATE DATABASE rss_download_manager_test OWNER rss_test ENCODING 'UTF8';
+REVOKE CONNECT ON DATABASE rss_download_manager_test FROM PUBLIC;
 ```
 
-Duplicate feed URLs are rejected.
+Create `.env.test` with PGHOST, PGPORT, PGDATABASE=rss_download_manager_test, PGUSER=rss_test and PGPASSWORD. Then run:
 
-An empty array is permitted when you want to process existing stored posts without monitoring external feeds.
-
-### Changing the preferred host
-
-```json
-"preferredHost": "upfiles"
+```cmd
+npm run db:check
+npm run db:test:check
+npm run db:test:up
 ```
 
-The preferred host must exist in supportedHosts.
+Keep staging and final directories on the same filesystem for hardlink promotion. Do not change registered roots while jobs are active. No legacy JSON data import is required.
 
-Changing the preferred host changes the display priority. It does not remove alternative download links.
+## Configure websites and hosts
 
-### Adding supported domains
+The following examples use fictional domains and IDs. Substitute your own authorized feeds and IDs returned by the CLI.
 
-A hosting provider can have multiple domains.
-
-```json
-"supportedHosts": {
-    "cloudfam": [
-        "cloudfam.io",
-        "cloudfam.com"
-    ],
-    "upfiles": [
-        "upfiles.com",
-        "upfilesgo.com"
-    ]
-}
+```cmd
+npm run manage -- add-website example "Example Website" example.com
+npm run manage -- websites
+npm run manage -- add-feed 1 news https://example.com/rss 60
+npm run manage -- feeds
+npm run manage -- add-host cloudfam Cloudfam
+npm run manage -- hosts
+npm run manage -- add-domain 1 cloudfam.io
+npm run manage -- refresh-hosts
 ```
 
-Domains must not contain protocols, URL paths, ports or wildcard characters.
+`add-host` creates a manual-only host. Cloudfam must also have automatic downloading enabled in the database before the worker can use it. On a fresh database, after registering Cloudfam, an administrator of the application database can run the following SQL (only if you have a valid premium account):
 
-Subdomains are recognized automatically.
-
-### Changing the download directory
-
-Relative path:
-
-```json
-"downloadDirectory": "./downloads"
+```sql
+UPDATE hosts SET automatic_download_enabled = true, priority = 1 WHERE code = 'cloudfam';
 ```
 
-Absolute Windows path:
+Run `npm run manage -- refresh-hosts` afterward. Other providers should remain manual-only unless an appropriate downloader is implemented. The existing `db:seed` command can also populate the catalog from local seed configuration; consult the actual `scripts/seed-database.js` for its format. Never commit real seed URLs or credentials. Feed polling intervals are seconds, distinct from the scheduler polling interval in `.env`.
 
-```json
-"downloadDirectory": "F:\\RSS Downloads"
-```
+For interactive setup, run `npm run manage -- add-feed` or `npm run manage -- add-website` without arguments.
 
-JSON requires backslashes to be escaped.
+Other catalog commands (prefix each with `npm run manage --`): `enable-feed ID`, `disable-feed ID`, `enable-host ID`, `disable-host ID`, `add-domain HOST_ID DOMAIN`, `refresh-hosts`. For website domain migration use the existing `db:migrate-domain` workflow with complete feed mappings; do not create a duplicate website merely because its domain changes.
 
-Stop and restart the application after modifying its configuration.
+## Cloudfam authentication
 
-## 6. Application workflow
+Use your own premium key. Initialize the persistent Chromium profile through the existing visible-browser diagnostic script (`node scripts/test-cloudfam.js "YOUR_AUTHORIZED_CLOUDFAM_URL"`), if present in your checkout. Close the overlay and enter the key when requested. The diagnostic may download a file. Subsequent worker sessions reuse `.auth/cloudfam`. Stop other browser sessions using that profile first. Never commit the profile or key. If authentication expires, repeat the initialization. The native downloader obtains a signed URL and supports Range-based resume when identity checks succeed.
 
-1. Load and validate configuration.
-2. Acquire the application lock.
-3. Initialize storage and logging.
-4. Perform the initial RSS scan.
-5. Extract post information and download links.
-6. Merge discovered posts with existing history.
-7. Select the oldest eligible pending post.
-8. Create its download folder.
-9. Display post information and download links.
-10. Wait for the user's command.
-11. Update post status when necessary.
-12. Continue processing the queue.
+## Daily management
 
-RSS monitoring continues asynchronously while the user processes posts.
+The following commands are arguments to `npm run manage --` unless otherwise stated. Replace example identifiers with actual records.
 
-When no eligible posts remain, the queue waits for new posts.
-
-## 7. Interactive commands
-
-| Command | Description |
+| Command | Purpose |
 |---|---|
-| D | Mark the current post as downloaded |
-| A | Mark the post as previously downloaded |
-| S | Skip the post for the current session |
-| I | Permanently ignore the post |
-| L | Display unknown external links |
-| F | Open the download folder in Windows Explorer |
-| Q | Quit the application |
+| `stats` | Counts |
+| `pending`, `completed`, `ignored` | Post lists |
+| `queued`, `failed`, `partial`, `interrupted`, `downloading`, `no-host`, `retry-scheduled` | Job lists |
+| `topic 149842` | Readable post, all links grouped by host and statuses |
+| `topic example_149842` | Website-specific lookup |
+| `topic example 149842` | Equivalent website-specific lookup |
+| `topic example_149842 --details` | Full records |
+| `search "Example title"` | Search titles |
+| `info example_149842` | Post information |
+| `links example_149842` | Link IDs and statuses |
+| `files example_149842` | Recorded files |
+| `history example_149842` | Post status history |
+| `progress example_149842` | Job progress |
+| `attempts example_149842` | Attempt history |
+| `retry example_149842` | Requeue eligible failed job |
+| `retry-failed` | Preview bulk retry |
+| `retry-failed confirm` | Apply bulk retry |
+| `retry-provider cloudfam` | Preview provider retry |
+| `retry-provider cloudfam confirm` | Apply provider retry |
+| `provider-health` | Circuit breaker state |
+| `pause-provider cloudfam` | Pause provider |
+| `resume-provider cloudfam` | Resume/reset provider |
+| `unknown-links` | Unrecognized domains |
+| `dead-links` | Dead links and their IDs |
+| `restore-link LINK_ID` | Restore a link after verifying it works |
+| `disable-link LINK_ID` | Disable a link |
+| `ignore example_149842 not-interested` | Ignore post |
+| `restore example_149842` | Restore ignored post |
 
-Commands are case-insensitive.
+Most list commands accept limit and offset (default 100 and 0). Numeric IDs in post/job commands are internal database IDs; bare external topic numbers are for `topic` searches. Collection, storage and link IDs remain separate. The preferred provider is selected by enabled automatic host priority. Alternative links are not marked downloaded merely because a post is completed. The topic display reports recorded status, not live file existence.
 
-### D — Downloaded
+## Manual downloads
 
-Use this command after downloading files into the assigned folder.
+Run `npm run manage -- manual-queue` in a separate terminal while `npm run all` is running. The queue displays pending posts, excluding actively downloading posts, with database pagination and oldest-first ordering. Use arrow keys and Enter, or numbered selection. N/P change pages, G jumps to a page, / searches, F filters, L selects 10/20/50 rows, R refreshes and Q quits.
 
-The application checks for:
+In post details, choose a numbered link to open it, O to open the original post, H to open available links from a host, C to create/open the normal download folder, M to confirm completion, U to release a reservation, N/P to navigate within the current page and B to return. Opening download links or creating a folder reserves the post persistently; viewing details or opening the original post does not. Reservations have no expiry. Use the reserved filter to find them again. If browser opening fails, release the reservation manually if appropriate.
 
-- Existing download directory.
-- At least one completed file.
-- Empty files.
-- Incomplete download extensions.
-- Unsafe filesystem entries.
-- Filesystem inspection errors.
+Paste manually downloaded files into the created folder if desired. Confirm only after downloading the entire post. No file registration or folder is required for completion:
 
-The application requests confirmation and rechecks the folder before marking the post completed.
-
-This verifies basic folder readiness, not the integrity or completeness of every expected download part.
-
-### A — Already downloaded
-
-Use this when you downloaded the post previously.
-
-The application records the post as completed without requiring files in the assigned download folder.
-
-### S — Skip
-
-Temporarily skip the current post.
-
-The post remains pending in permanent storage and becomes eligible again after restarting the application.
-
-### I — Ignore
-
-Permanently ignore the current post.
-
-Available reasons:
-
-- Dead links.
-- Not interested.
-- Other.
-
-Posts ignored because of dead links can become pending again when a new supported download URL is discovered.
-
-Other ignore reasons require manual restoration.
-
-### L — Show unknown links
-
-Display external links that do not match any configured hosting provider.
-
-Unknown links are preserved rather than discarded.
-
-### F — Open folder
-
-Open the assigned download directory in Windows Explorer.
-
-### Q — Quit
-
-Stop the download queue and RSS monitoring, close the command-line interface and release the application lock.
-
-Ctrl+C can also be used to stop the application, including when the queue is empty.
-
-## 8. Post identification
-
-Posts are identified using the full website hostname and numeric post ID.
-
-Example URL:
-
-```text
-https://example.com/topic/398721-sample-post/
+```cmd
+npm run manage -- complete-manual example_149842 confirm
 ```
 
-Unique identifier:
+Completion cancels unfinished jobs, clears the reservation and preserves history. Active automatic jobs and unfinished storage operations can block completion. Completion is a user assertion, not a file integrity check. Optional registration and import commands remain available; see COMMANDS.md. Deleting a downloaded file does not reset completion. Use explicit redownload if needed.
 
-```text
-example.com_398721
+## Profiles and settings
+
+```cmd
+npm run profile -- list
+npm run profile -- create testing --copy-config main
+npm run profile -- use testing
+npm run profile -- info testing
+npm run config -- show
+npm run config -- set download-mode automatic
+npm run config -- set download-delay 60
 ```
 
-Example download folder:
+Profiles require one-time setup provisioning. Stop services and management sessions before switching or changing settings. A copied catalog does not copy post history. Profiles have separate databases and download/staging paths; the Cloudfam browser profile is shared, so do not run simultaneous workers across profiles. Combined startup writes monitor output to `logs/<profile>/rss-monitor.log` and leaves worker prompts in the terminal.
 
-```text
-example_398721-sample-post
-```
+Worker modes: manual (Enter before/after files, A enables automatic for this session, Q stops), delayed (waits configured seconds), automatic (no prompts). The disk buffer is set directly in the active `.env` using `WORKER_DISK_BUFFER_GIB` (integer 0–1024). Code default is 5 GiB; the supplied example sets 15 GiB. The worker checks remaining bytes plus buffer before writing, and accounts for recovery copies. Insufficient space schedules a retry after 60 seconds; other eligible jobs may proceed. This is not a guarantee against concurrent disk consumption. Cross-drive promotion is unsupported.
 
-The unique identifier prevents duplicate processing when the same post appears in multiple RSS feeds.
+Staging cleanup defaults to automatic; use `npm run config -- set staging-cleanup manual` to disable automatic cleanup. Stop services before `npm run manage -- cleanup-staging` (preview) or `npm run manage -- cleanup-staging confirm`. Only verified committed staging copies are eligible; unresolved partial data is retained.
 
-Folder names are sanitized for Windows compatibility. Existing assigned folder names are preserved, and naming collisions are handled separately.
+## Collections
 
-## 9. Post statuses
+Collections are logical groups, not physical folders. A post can belong to multiple collections without duplicating its files. Prefix commands with `npm run manage --`.
 
-| Status | Meaning |
+| Command | Purpose |
 |---|---|
-| pending | Waiting to be processed |
-| completed | Previously or currently downloaded |
-| ignored | Excluded from normal processing |
+| `collections` | List collections |
+| `create-collection "Example collection"` | Create |
+| `collection-info ID` | Details |
+| `collection-posts ID` | Members |
+| `assign-collection ID example_149842 example_149843` | Assign posts |
+| `remove-collection-posts ID example_149842` | Remove membership |
+| `post-collections example_149842` | Memberships |
+| `unassigned` | Posts without collection |
+| `rename-collection ID "New name"` | Rename |
+| `collection-notes ID "Notes"` | Notes |
+| `collection-description ID "Description"` | Description |
+| `membership-notes ID example_149842 "Notes"` | Membership notes |
+| `search-collections "Example"` | Search |
+| `collection-stats ID` | Counts |
+| `add-alias ID "Alias"`, `aliases ID`, `remove-alias ID ALIAS_ID` | Aliases |
+| `merge-collections SOURCE_ID TARGET_ID confirm` | Merge logical groups |
+| `set-title example_149842 "Custom title"` | Set display title |
+| `reset-title example_149842` | Restore original display title |
 
-Skipping a post does not create a permanent skipped status.
-
-### Completion methods
-
-| Method | Meaning |
-|---|---|
-| manual | Completed using the D command |
-| previous | Completed using the A command |
-| external | Completed using the management tool |
-
-Completed posts remain in storage even if their downloaded files are moved or deleted.
-
-Do not delete posts.json unless you intentionally want to reset your entire download history.
-
-## 10. Management commands
-
-Stop the main application before using the management tool.
-
-Display help:
-
-```cmd
-npm run manage
-```
-
-Display statistics:
-
-```cmd
-npm run stats
-```
-
-List pending posts:
-
-```cmd
-npm run pending
-```
-
-List completed posts:
-
-```cmd
-npm run completed
-```
-
-List ignored posts:
-
-```cmd
-npm run ignored
-```
-
-List all posts:
-
-```cmd
-node manage.js list all
-```
-
-Search posts:
-
-```cmd
-node manage.js search "sample"
-```
-
-Display information about a post:
-
-```cmd
-node manage.js info "example.com_398721"
-```
-
-Register a previously downloaded post:
-
-```cmd
-node manage.js complete "https://example.com/topic/398721-sample-post/"
-```
-
-Restore a completed or ignored post to pending:
-
-```cmd
-node manage.js restore "example.com_398721"
-```
-
-Ignore a post:
-
-```cmd
-node manage.js ignore "example.com_398721"
-```
-
-Follow the management tool's prompts where required. Use its help command for the exact arguments supported by the installed version.
-
-The complete command can register a previously downloaded post even if it has not yet appeared in an RSS feed.
-
-Management operations modify stored post information. They do not delete downloaded files.
-
-## 11. Backup and recovery
-
-Stop the main application before running backup commands.
-
-### Create a backup
+## Database backups
 
 ```cmd
 npm run backup
-```
-
-Each snapshot contains:
-
-- posts.json
-- config.json
-- manifest.json
-
-Snapshots are stored inside:
-
-```text
-backups/snapshots/
-```
-
-Each manifest contains file sizes and SHA-256 checksums.
-
-### List backups
-
-```cmd
 npm run backup:list
+npm run backup:verify -- BACKUP_ID
+npm run db:backup:prune
+npm run db:backup:daily
 ```
 
-### Verify a backup
+`daily` creates a backup and prunes older verified backups according to `DB_BACKUP_KEEP` (default 7). `prune` alone previews; `prune -- confirm` applies deletion. Backups include database records, not downloaded files, credentials or the browser profile. Store separate protected copies of those items as appropriate.
+
+For recovery, create an empty separate recovery database owned by the application role, then run:
 
 ```cmd
-npm run backup:verify -- "BACKUP-NAME"
+npm run db:backup:restore -- BACKUP_ID rss_download_manager_recovery
 ```
 
-Replace BACKUP-NAME with the actual snapshot directory name.
+Never restore into the active or test database. Verify the restored records and filesystem consistency before switching configuration. Stop services before switching databases. Backup scheduling is not installed automatically.
 
-### Restore download history
+## Troubleshooting
 
-```cmd
-npm run restore -- "BACKUP-NAME"
-```
-
-Type RESTORE when prompted.
-
-The restoration process:
-
-1. Verifies the selected backup.
-2. Preserves the current files in a pre-restore directory.
-3. Writes the verified history to a temporary file.
-4. Replaces posts.json using the storage retry mechanism.
-
-The restore command does not automatically replace config.json.
-
-Restoring an older snapshot can remove newer records from active history. The previous history is preserved in the pre-restore directory.
-
-### Recommended backup schedule
-
-- Daily during active use.
-- Before modifying application code.
-- Before major configuration changes.
-- Before restoring older history.
-- Weekly copy to an independent storage device.
-
-Local backups do not protect against failure of the entire storage drive.
-
-Downloaded media must be backed up separately.
-
-## 12. Project structure
-
-```text
-rss-download-manager/
-|
-|-- index.js
-|-- manage.js
-|-- backup.js
-|-- check-config.js
-|-- config.json
-|-- config.example.json
-|-- posts.json
-|-- package.json
-|-- package-lock.json
-|-- README.md
-|-- .gitignore
-|
-|-- src/
-|   |-- rss.js
-|   |-- post.js
-|   |-- links.js
-|   |-- storage.js
-|   |-- display.js
-|   |-- merge.js
-|   |-- feedProcessor.js
-|   |-- monitor.js
-|   |-- folders.js
-|   |-- cli.js
-|   |-- commands.js
-|   |-- queue.js
-|   |-- logger.js
-|   |-- postManager.js
-|   |-- lock.js
-|   |-- configValidator.js
-|   |-- backupManager.js
-|
-|-- tests/
-|-- downloads/
-|-- logs/
-|-- backups/
-|-- node_modules/
-```
-
-## 13. Module responsibilities
-
-| Module | Responsibility |
+| Symptom | Action |
 |---|---|
-| index.js | Application startup and shutdown |
-| manage.js | Post management command-line interface |
-| backup.js | Backup and recovery command-line interface |
-| check-config.js | Standalone configuration validation |
-| rss.js | RSS fetching and XML parsing |
-| post.js | Post metadata extraction and identification |
-| links.js | Link extraction, classification and grouping |
-| storage.js | Persistent JSON storage and rename retries |
-| display.js | Terminal output |
-| merge.js | Duplicate prevention and post updates |
-| feedProcessor.js | Individual and multiple feed processing |
-| monitor.js | Continuous RSS monitoring |
-| folders.js | Download folder naming, creation and inspection |
-| cli.js | Interactive user input |
-| commands.js | Interactive command handling |
-| queue.js | Pending post selection and processing |
-| logger.js | Application logging |
-| postManager.js | Stored post management |
-| lock.js | Single-instance protection |
-| configValidator.js | Configuration validation |
-| backupManager.js | Snapshot creation, verification and restoration |
+| No eligible download jobs | Check `stats`, `queued`, `failed`, `no-host`, `retry-scheduled`, `provider-health`. Idle is normal. |
+| FILE_GONE / FILE_NOT_FOUND | Confirm unavailable file; permanent failure is not automatically retried. Alternative links remain available. |
+| BROWSER_TIMEOUT | Check premium authentication and provider availability. Browser timeout scheduling is bounded by the persisted automatic retry counter. |
+| Circuit open | Wait for recovery or resume provider after verifying it is healthy. Do not repeatedly bypass cooldown. |
+| Interrupted job | Restart worker; expired claims are recovered and valid partial data can be resumed. |
+| Storage offline / disk full | Restore storage availability or free space; preserve partial files. |
+| Lock already acquired | Stop duplicate service instances; do not delete locks blindly. |
+| No eligible record changed | Check job and post status; the requested mutation may not apply. |
 
-## 14. Automated testing
+A recorded completed file is not a guarantee of archive extractability. Size, ETag and SHA-256 checks serve different purposes. Do not delete staging data manually while recovery is pending.
 
-Run all tests:
+## Architecture
+
+```text
+RSS feeds -> RSS monitor -> PostgreSQL <- Management CLI
+                               |
+                         Download worker
+                               |
+                  Cloudfam browser / native HTTP
+                               |
+                     staging -> final files
+```
+
+- `src/rss-monitor/`: scheduling, fetching and RSS processing.
+- `src/database/repositories/`: posts, jobs, links, storage, collections and history.
+- `src/database/services/`: ingestion and download job planning.
+- `src/worker/`: claims, leases, staging, promotion and recovery.
+- `src/downloader/`: browser resolution, HTTP transfer, metadata and retry logic.
+- `src/management/`: command parsing and readable output.
+- `migrations/`: versioned schema changes.
+- `scripts/start-all.js`: combined startup supervisor.
+- `tests/database/`: PostgreSQL regression tests.
+
+The legacy JSON application remains in the repository and is not the PostgreSQL source of truth. `npm run legacy:start` is not needed for normal PostgreSQL operation. Do not run it against the same download roots.
+
+## Testing and security
 
 ```cmd
 npm test
+npm run test:db
+npm run test:all
 ```
 
-Run integration tests:
+`test:all` runs both suites and stops on failure. An intermittent legacy integration test has previously passed in isolation after failing in the full suite. Do not treat an isolated pass as a clean full run. Test database guards require the dedicated database and user. Use synthetic test data, never real private files.
 
 ```cmd
-npm run test:integration
+git ls-files -- ".env" ".env.*" ".auth" "database-seed.json" "backups"
 ```
 
-Run storage tests:
+Only safe example configuration should be tracked. This check does not inspect Git history. Keep PostgreSQL local or securely networked; do not expose it publicly. Native download URL checks restrict unsafe destinations, but are not a comprehensive browser sandbox. Do not publish signed URLs, passwords or premium keys in logs.
 
-```cmd
-npm run test:storage
-```
+## Release status and deferred work
 
-Run configuration tests:
-
-```cmd
-npm run test:config
-```
-
-Run backup tests:
-
-```cmd
-node --test tests/backup.test.js
-```
-
-Latest verified regression result:
-
-```text
-Tests:     564
-Passed:    564
-Failed:      0
-Cancelled:   0
-Skipped:     0
-```
-
-Tests are executed sequentially to reduce Windows filesystem contention.
-
-## 15. Troubleshooting
-
-### Invalid configuration
-
-Run:
-
-```cmd
-npm run check
-```
-
-Correct all reported configuration errors before restarting.
-
-### Application is locked
-
-Another application instance or management operation may be running.
-
-Stop the other instance normally.
-
-If the application was forcibly terminated, a stale app.lock file may remain.
-
-Inspect it:
-
-```cmd
-type app.lock
-```
-
-Check the recorded process ID using:
-
-```cmd
-tasklist /FI "PID eq YOUR_PID"
-```
-
-Replace YOUR_PID with the actual recorded process ID.
-
-Only after confirming that no application instance is running, remove the stale lock:
-
-```cmd
-del app.lock
-```
-
-Never remove the lock while an application instance is active.
-
-### Download folder is not ready
-
-Check for:
-
-- Empty folders.
-- Zero-byte files.
-- Incomplete downloads.
-- Symbolic links or unsafe entries.
-- Permission errors.
-
-Wait until all expected files have finished downloading before confirming completion.
-
-### RSS feed fails
-
-Check the internet connection, RSS URL and application logs.
-
-A failed feed does not automatically mean that previously discovered posts are lost.
-
-### Unknown download host
-
-Use the L command to inspect unknown links.
-
-Add the appropriate domain to supportedHosts if necessary, validate the configuration and restart the application.
-
-### Corrupted posts.json
-
-Do not immediately delete or overwrite the file.
-
-Stop the application, preserve the damaged file, verify an existing backup and restore the verified history.
-
-### Temporary storage files
-
-If posts.json.tmp or posts.json.restore.tmp remains after an error, preserve and inspect it before retrying.
-
-It may contain newer or recoverable data.
-
-### Windows filesystem errors
-
-The application retries certain temporary rename errors, including EPERM, EBUSY and EACCES.
-
-Persistent errors require checking permissions, available storage, antivirus interference and other processes accessing the files.
-
-### Application logs
-
-Logs are stored at:
-
-```text
-logs/rss.log
-```
-
-Inspect this file when troubleshooting RSS requests, monitoring failures or other application errors.
-
-## 16. Privacy and security
-
-The following files should remain private:
-
-- config.json
-- posts.json
-- Backup snapshots.
-- Application logs.
-- Downloaded files.
-- Credentials and environment files.
-
-The project includes Git exclusion rules for these files and directories.
-
-Do not commit private information to public repositories.
-
-The application is intended for downloading and organizing content that the user owns or is authorized to access.
-
-## 17. Known limitations
-
-- Downloading is manual in version 1.0.0.
-- CAPTCHA and hosting-provider verification are handled by the user.
-- RSS feeds expose only a limited number of recent posts.
-- Posts may be missed if the application is offline or more posts appear between checks than a feed retains.
-- Post identification currently expects supported numeric topic URLs.
-- Atom feeds are not supported.
-- Download links are extracted from absolute HTTP/HTTPS anchor URLs.
-- The application does not verify the actual content of downloaded files.
-- Folder readiness checks cannot guarantee that every expected multipart file was downloaded.
-- Storage uses JSON files rather than a database.
-- Very large post histories may increase memory usage and storage operation time.
-- Multiple simultaneous application instances are not supported.
-- Backup snapshots are not encrypted.
-- Automatic backup scheduling and retention are not implemented.
-- Checksums detect accidental backup corruption but do not authenticate backups.
-- Filesystem checks and temporary-file replacement do not guarantee protection against every filesystem race or sudden power loss.
-- Changing supported hosts does not automatically reactivate every previously ignored post.
-
-## 18. Future development
-
-Potential future improvements:
-
-- Authorized premium-host automatic downloading.
-- Manual fallback when the preferred host is unavailable.
-- Download progress reporting.
-- Download retry management.
-- Multipart download completeness verification.
-- Automatic file renaming.
-- RAR5 archive creation.
-- Password-protected archives.
-- BLAKE3 checksum generation.
-- Telegram upload integration.
-- Automatic backup scheduling.
-- Backup retention policies.
-- Database migration if JSON storage becomes insufficient.
-- Optional graphical user interface.
-
-These features are not part of version 1.0.0.
-
-## 19. Release status
-
-Version 1.0.0 — Stable initial release.
-
-Release date: December 2, 2026.
-
-Automated regression testing: 564 tests passed.
-
-The application supports continuous RSS monitoring, manual download management, permanent post history, post management, backup verification and recovery.
-
-Automatic downloading and additional automation features are reserved for future releases.
-
-## 20. Quick reference
-
-```cmd
-npm start
-npm run check
-npm run stats
-npm run pending
-npm run completed
-npm run ignored
-npm run manage
-npm run backup
-npm run backup:list
-npm test
-```
-
-Always preserve your configuration, download history and verified backups before making major application changes.
-
-
-## 21. to reset the application data
-
-```
-if exist posts.json ren posts.json posts-reset-backup.json
-if exist data\manifests ren data\manifests manifests-backup
-if exist data\transactions ren data\transactions transactions-backup
-if exist downloads-staging ren downloads-staging downloads-staging-backup
-if exist downloads ren downloads downloads-backup
-```
+This is a beta, not a stable release. Earlier user-reported tests passed for core downloads, resume, manual confirmation, chronological claiming and disk-space calculations. Final regression on this exact snapshot, live manual/automatic concurrency, simultaneous reservation race verification, active-download graceful shutdown, fresh installation and profile-specific restore remain unverified. Physical file organization, collection suggestions, archive creation/passwords, BLAKE3, Telegram/cloud uploads, dashboard and cloud deployment are deferred. Do not use `npm run release`: its legacy archive allowlist omits migrations and scripts. Use a Git tag and GitHub source archive instead. See COMMANDS.md for the full command inventory.

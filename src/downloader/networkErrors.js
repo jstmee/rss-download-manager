@@ -27,6 +27,8 @@ function classifyNetworkError(error) {
         return error;
     }
 
+    if (error?.cause instanceof DownloadError) return error.cause;
+
     const code = error?.code ?? error?.cause?.code;
 
     if (

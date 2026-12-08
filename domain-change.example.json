@@ -1,0 +1,18 @@
+
+
+{
+
+    "//comment":"create temp file with domain-change.json Stop the RSS monitor then run npm run :dbmigrate-domain -- domain-change.json",
+    "websiteCode": "example",
+    "newDomain": "new-example.com",
+    "feeds": [
+        {
+            "code": "section1",
+            "url": "https://new-example.com/forum/2.xml"
+        },
+        {
+            "code": "section2",
+            "url": "https://new-example.com/forum/3.xml"
+        }
+    ]
+}

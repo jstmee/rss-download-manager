@@ -2,6 +2,17 @@
 
 All notable changes to RSS Download Manager will be documented in this file.
 
+## [2.0.0-beta.1] — prerelease
+
+- PostgreSQL schema, independent RSS monitor and worker, transactional claims and leases, duplicate prevention and domain history.
+- Cloudfam premium resolution, native resumable downloads, multipart handling, staging/promotion journals, retries and provider circuit breaker.
+- Profile provisioning and configuration, database backup/restore, collections and readable topic inspection.
+- Manual queue with pagination, filtering, browser opening, folder creation, persistent reservations and confirmation without file registration.
+- Intentional whole-post and selected-link redownload; proactive disk-space buffer and verified staging cleanup.
+- Manual/delayed/automatic verification modes and combined startup with separate monitor logs.
+
+Beta limitations: live concurrency and simultaneous reservation races, final regression on this snapshot, active shutdown and fresh-install/profile restore checks remain outstanding. No legacy data migration, automatic archive extraction, Telegram/cloud upload or dashboard is required for this release. Legacy release packaging is not suitable for the PostgreSQL application.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added
