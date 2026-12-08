@@ -610,6 +610,7 @@ async function ensureDownloadFile(
         db
     );
 
+    if (job.selected_link_ids && !job.selected_link_ids.map(String).includes(String(postLinkId))) throw new Error('Link is outside the selected redownload scope.');
     const result = await db.query(
         `
         INSERT INTO download_files (
@@ -1087,7 +1088,7 @@ async function failDownloadJob(
     );
 
     const retryDelay = Math.max(
-        DEFAULT_RETRY_DELAY_MS,
+        errorCode === "DISK_FULL" ? 60000 : DEFAULT_RETRY_DELAY_MS,
         retryAfterMs
     );
 
@@ -1130,7 +1131,7 @@ async function failDownloadJob(
             automatic_retry_count =
                 automatic_retry_count +
                 CASE
-                    WHEN $3::BOOLEAN THEN 1
+                    WHEN $3::BOOLEAN AND $5 <> 'DISK_FULL' THEN 1
                     ELSE 0
                 END,
 

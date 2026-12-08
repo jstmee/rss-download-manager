@@ -4,6 +4,7 @@ const path = require("node:path");
 const { fetch } = require("undici");
 const { createHttpAgent } = require("./httpAgent");
 
+const { requireDiskSpace } = require("./diskSpace");
 const { DownloadError } = require("./downloadErrors");
 const { classifyHttpError } = require("./httpErrors");
 const { classifyNetworkError } = require("./networkErrors");
@@ -109,7 +110,7 @@ async function finalizeDownload(
 }
 
 async function downloadFile(url, destination, options = {}, dependencies = {}) {
-  const { sourceUrl, signal, retainMetadata = false, onProgress } = options;
+  const { sourceUrl, signal, retainMetadata = false, onProgress, diskBufferBytes } = options;
   const checkpoint = createProgressCheckpoint(onProgress);
 
   if (!sourceUrl) {
@@ -242,6 +243,11 @@ async function downloadFile(url, destination, options = {}, dependencies = {}) {
       totalBytes = range.total;
     } else {
       totalBytes = contentLength;
+    }
+
+    if (diskBufferBytes !== undefined) {
+      await requireDiskSpace(path.dirname(finalPath), totalBytes - initialBytes, diskBufferBytes);
+      signal?.throwIfAborted();
     }
 
     metadata = await saveMetadata(finalPath, {

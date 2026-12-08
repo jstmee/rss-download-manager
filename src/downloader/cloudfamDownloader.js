@@ -18,6 +18,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
     retainMetadata = false,
     onProgress,
     expectedFileName,
+    diskBufferBytes,
   } = options;
 
   sourceUrl = validateSourceUrl(sourceUrl);
@@ -58,6 +59,7 @@ async function downloadCloudfam(sourceUrl, downloadDirectory, options = {}) {
           signal,
           retainMetadata,
           onProgress,
+          diskBufferBytes,
         }, { createHttpAgent: () => createHttpAgent({ publicOnly: true }) });
       } catch (error) {
         if (signal?.aborted) {

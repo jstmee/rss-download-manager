@@ -496,16 +496,17 @@ async function completeAutomaticJob(
 
         WHERE pl.post_id = $2
           AND pl.host_id = $3
-          AND pl.status <> 'disabled'
+          AND ( ($4::bigint[] IS NULL AND pl.status <> 'disabled') OR pl.id = ANY($4::bigint[]) )
         `,
         [
             jobId,
             job.post_id,
-            job.host_id
+            job.host_id,
+            job.selected_link_ids ?? null
         ]
     );
 
-    if (required.rowCount === 0) {
+    if (required.rowCount === 0 || (job.selected_link_ids && required.rowCount !== job.selected_link_ids.length)) {
         throw new Error(
             "No required download links found."
         );
@@ -707,30 +708,6 @@ async function completeManualPost(
     ) {
         throw new Error(
             "Stop the automatic download first."
-        );
-    }
-
-    const files = await db.query(
-        `
-        SELECT df.id
-
-        FROM download_files AS df
-
-        JOIN file_locations AS fl
-            ON fl.download_file_id = df.id
-
-        WHERE df.post_id = $1
-          AND df.status = 'completed'
-          AND fl.status = 'available'
-
-        LIMIT 1
-        `,
-        [postId]
-    );
-
-    if (files.rowCount === 0) {
-        throw new Error(
-            "No completed files registered."
         );
     }
 

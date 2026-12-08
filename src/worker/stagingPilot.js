@@ -1,3 +1,4 @@
+const { diskBufferBytes, requireDiskSpace } = require('../downloader/diskSpace');
 const { reportOutcome } = require('../database/repositories/providerHealth');
 const { recoverStagedFile, copyPartialSnapshot } = require('./stagedRecovery');
 const { describeDownloadFailure } = require('./downloadFailure');
@@ -15,6 +16,7 @@ const { startJobHeartbeat } = require('./heartbeat');
 const { downloadCloudfam } = require('../downloader/cloudfamDownloader');
 
 async function runStagingPilot({ config, workerId, locations, signal, quietIdle = false, verification }, { download = downloadCloudfam } = {}) {
+    const bufferBytes = diskBufferBytes();
     const staging = locations.find(row => row.purpose === 'staging');
     if (locations.length !== 2 || !staging || locations.some(row =>
         !row.enabled || row.availability_status !== 'online' ||
@@ -31,8 +33,8 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
     let activeLink = null;
     try {
         heartbeat.assertOwnership();
-        const links = (await listAutomaticLinks(job.post_id)).filter(link => String(link.host_id) === String(job.host_id));
-        if (!links.length || links.some(link => link.host_code !== 'cloudfam')) {
+        const links = (await listAutomaticLinks(job.post_id)).filter(link => String(link.host_id) === String(job.host_id) && (!job.selected_link_ids || job.selected_link_ids.map(String).includes(String(link.id))));
+        if (!links.length || (job.selected_link_ids && links.length !== job.selected_link_ids.length) || links.some(link => link.host_code !== 'cloudfam')) {
             throw Object.assign(new Error('No supported Cloudfam links for this job.'), { code: 'PILOT_UNSUPPORTED_HOST' });
         }
         console.log(`Claimed job ${job.id}; ${links.length} link(s).`);
@@ -66,6 +68,8 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
             const directory = path.join(staging.root_path, relativeDirectory);
             await fs.mkdir(directory, { recursive: true });
             if (recovered?.partial) {
+                // Recovery copies the old partial into a fenced claim directory.
+                await requireDiskSpace(directory, recovered.totalBytes, bufferBytes);
                 await copyPartialSnapshot(recovered, directory, heartbeat.signal);
                 heartbeat.assertOwnership();
                 await setPartialFileLocation({ ...claim, fileId: file.id,
@@ -75,7 +79,7 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
             }
             activeLink = link;
             const result = await download(link.url, directory, {
-                signal: heartbeat.signal, retainMetadata: true,
+                signal: heartbeat.signal, retainMetadata: true, diskBufferBytes: bufferBytes,
                 expectedFileName: recovered?.fileName,
                 onProgress: async progress => {
                     heartbeat.assertOwnership();

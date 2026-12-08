@@ -102,7 +102,7 @@ async function execute(argv, db) {
     if(command==='register-file' && args.length===3) return manual.registerManual({postId:id(args[0]),storageLocationId:id(args[1]),relativePath:args[2],machineId:process.env.WORKER_MACHINE_ID},tx);
     if(command==='register-folder' && args.length===3) return manual.registerFolder({postId:id(args[0]),storageLocationId:id(args[1]),relativePath:args[2],machineId:process.env.WORKER_MACHINE_ID},tx);
     if(command==='complete-manual' && args.length===2 && args[1]==='confirm') {
-        const post=await manual.completeVerified(id(args[0]),process.env.WORKER_MACHINE_ID,tx);
+        const post=await require('../database/repositories/completion').completeManualPost(id(args[0]),tx);
         return {id:post.id,status:post.status};
     }
     let result;

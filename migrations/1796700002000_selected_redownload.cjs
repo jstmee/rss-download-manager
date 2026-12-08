@@ -1,0 +1,2 @@
+exports.up = pgm => pgm.sql(`ALTER TABLE download_jobs ADD COLUMN selected_link_ids bigint[], ADD CONSTRAINT selected_redownload_links CHECK (selected_link_ids IS NULL OR (is_redownload AND cardinality(selected_link_ids)>0 AND array_position(selected_link_ids,NULL) IS NULL))`);
+exports.down = pgm => pgm.sql('ALTER TABLE download_jobs DROP CONSTRAINT selected_redownload_links, DROP COLUMN selected_link_ids');
