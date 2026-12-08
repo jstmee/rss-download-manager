@@ -1,5 +1,5 @@
 const { DownloadError } = require("./downloadErrors");
-const { launchBrowser } = require("./browser");
+
 
 const { validatePublicDownloadUrl } = require("./publicDownloadUrl");
 
@@ -54,7 +54,7 @@ async function resolveCloudfamUrl(sourceUrl, { signal } = {}) {
 
   signal?.throwIfAborted();
   let context;
-  try { context = await launchBrowser(true); } catch (cause) {
+  try { context = await require("./browser").launchBrowser(true); } catch (cause) {
     throw new DownloadError("Browser initialization failed.", { code: "BROWSER_START_FAILED", cause });
   }
 

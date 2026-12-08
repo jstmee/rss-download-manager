@@ -1,3 +1,4 @@
+const { allowJobRetry } = require("../../worker/retryPolicy");
 const pool = require("../pool");
 
 const {
@@ -1019,11 +1020,13 @@ async function failDownloadJob(
         );
     }
 
-    await requireActiveClaim(
+    const activeJob = await requireActiveClaim(
         jobId,
         claimToken,
         db
     );
+
+    retryable = allowJobRetry({ retryable, interrupted, errorCode, automaticRetryCount: activeJob.automatic_retry_count });
 
     await db.query(
         `

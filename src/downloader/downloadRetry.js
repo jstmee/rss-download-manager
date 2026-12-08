@@ -64,9 +64,16 @@ async function executeWithRetry(operation, options = {}) {
                     `Attempt ${attemptNumber} failed.`
                 );
 
-                console.log(
-                    `Retries remaining: ${retriesLeft}`
-                );
+                if (signal?.aborted || !(error instanceof DownloadError) || !error.retryable) {
+                    console.log("Automatic attempt retry disabled.");
+                    return;
+                }
+                if (retriesLeft === 0 || (error.retryAfterMs !== null &&
+                    (!Number.isFinite(error.retryAfterMs) || error.retryAfterMs > maxRetryAfterMs))) {
+                    console.log("No further immediate retries.");
+                    return;
+                }
+                console.log(`Retries remaining: ${retriesLeft}`);
 
                 if (
                     retriesLeft === 0 ||
