@@ -6,13 +6,15 @@ const { createInterface } = require('node:readline/promises');
 
 const BASE = `FROM posts p JOIN websites w ON w.id=p.website_id JOIN feeds f ON f.id=p.canonical_feed_id
 LEFT JOIN LATERAL (SELECT status FROM download_jobs WHERE post_id=p.id AND status NOT IN ('completed','cancelled') ORDER BY id DESC LIMIT 1) j ON true`;
-const FILTERS = {all:null,failed:'failed',partial:'partial',queued:'queued',interrupted:'interrupted','no-host':'no_preferred_host'};
+const reserve = (...args) => require('../database/repositories/manualReservation').setManualReservation(...args);
+const FILTERS = {reserved:null,all:null,failed:'failed',partial:'partial',queued:'queued',interrupted:'interrupted','no-host':'no_preferred_host'};
 function queryParts({filter='all',search='',website='',feed='',host=''}) {
     if (!Object.hasOwn(FILTERS,filter)) throw Error('Unknown filter');
     const values=[];
     const bind=v=>{values.push(v);return '$'+values.length;};
     const clauses=["p.status='pending'", "NOT EXISTS (SELECT 1 FROM download_jobs a WHERE a.post_id=p.id AND a.status='downloading')"];
-    if(filter!=='all') clauses.push(`j.status=${bind(FILTERS[filter])}`);
+    if(filter==='reserved') clauses.push('p.manual_reserved_at IS NOT NULL');
+    else if(filter!=='all') clauses.push(`j.status=${bind(FILTERS[filter])}`);
     if(search) {const s=bind(search);clauses.push(`(strpos(lower(coalesce(p.custom_title,p.original_title)),lower(${s}))>0 OR strpos(lower(p.original_title),lower(${s}))>0 OR strpos(lower(w.code||'_'||p.external_post_id),lower(${s}))>0)`);}
     if(website) clauses.push(`w.code=${bind(website)}`);
     if(feed) clauses.push(`EXISTS (SELECT 1 FROM post_feeds pf JOIN feeds ff ON ff.id=pf.feed_id WHERE pf.post_id=p.id AND ff.code=${bind(feed)})`);
@@ -26,7 +28,7 @@ async function pagePosts(db,options) {
     const total=Number((await db.query(`SELECT count(*) AS n ${BASE} WHERE ${where}`,values)).rows[0].n);
     const pages=Math.max(1,Math.ceil(total/size));
     const page=Math.min(pages,Math.max(1,options.page??1));
-    const rows=(await db.query(`SELECT p.id,p.original_title,p.custom_title,p.published_at,w.code||'_'||p.external_post_id AS code,j.status AS job_status ${BASE} WHERE ${where} ORDER BY p.published_at ASC NULLS LAST,p.id ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,size,(page-1)*size])).rows;
+    const rows=(await db.query(`SELECT p.id,p.manual_reserved_at,p.original_title,p.custom_title,p.published_at,w.code||'_'||p.external_post_id AS code,j.status AS job_status ${BASE} WHERE ${where} ORDER BY p.published_at ASC NULLS LAST,p.id ASC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,size,(page-1)*size])).rows;
     return {rows,total,page,pages};
 }
 function safeUrl(value){const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error('Unsafe URL');return u.href;}
@@ -59,6 +61,7 @@ async function createFolder(postId){
         const rootStat=await fs.lstat(root);if(!rootStat.isDirectory()||rootStat.isSymbolicLink())throw Error('Unsafe storage root');
         const existing=await fs.lstat(dir).catch(e=>{if(e.code==='ENOENT')return null;throw e;});
         if(existing&&(!existing.isDirectory()||existing.isSymbolicLink()||!p.folder_relative_path))throw Error('Unsafe or unassigned existing folder');
+        await reserve(postId,true,db);
         await assignPostFolder({postId,storageLocationId:location.id,relativePath:name},db);
         if(!existing)await fs.mkdir(dir);
         return dir;
@@ -80,10 +83,10 @@ function renderPage(result,options,selected=0,width=process.stdout.columns||100)
         `Filter: ${clean(options.filter)}   Search: ${clean(options.search)||'—'}`,line,
         `    ${fit('POST TITLE',titleWidth)}  ${fit('PUBLISHED',10)}  STATUS`];
     result.rows.forEach((p,i)=>{
-        const status=clean(p.job_status??'no job');
+        const status=p.manual_reserved_at?'Reserved':clean(p.job_status??'no job');
         const date=p.published_at?new Date(p.published_at):null;
         const day=date&&!Number.isNaN(date.valueOf())?date.toISOString().slice(0,10):'—';
-        const color=status==='failed'?'31':status==='no_preferred_host'?'33':'36';
+        const color=status==='failed'?'31':['no_preferred_host','Reserved'].includes(status)?'33':'36';
         out.push(`${i===selected?'❯':' '} ${String(i+1).padStart(2)} ${fit(p.custom_title??p.original_title,titleWidth)}  ${fit(day,10)}  ${paint(color,status)}`);
     });
     if(!result.rows.length)out.push('No matching pending posts.');
@@ -128,7 +131,7 @@ async function run(db){
         if(choice==='n')options.page++;else if(choice==='p')options.page--;else if(choice==='g'){const n=Number(await ask('Page: '));if(Number.isSafeInteger(n)&&n>0)options.page=n;}
         else if(choice==='s'){options.search=await ask('Title or post ID (blank clears): ');options.page=1;}
         else if(choice==='l'){const n=Number(await ask('10, 20 or 50: '));if([10,20,50].includes(n)){options.size=n;options.page=1;}}
-        else if(choice==='f'){const f=await ask('all, failed, partial, queued, interrupted, no-host: ');if(Object.hasOwn(FILTERS,f))options.filter=f;options.website=await ask('Website code (blank=all): ');options.feed=await ask('Feed code (blank=all): ');options.host=await ask('Host code (blank=all): ');options.page=1;}
+        else if(choice==='f'){const f=await ask('all, reserved, failed, partial, queued, interrupted, no-host: ');if(Object.hasOwn(FILTERS,f))options.filter=f;options.website=await ask('Website code (blank=all): ');options.feed=await ask('Feed code (blank=all): ');options.host=await ask('Host code (blank=all): ');options.page=1;}
         else if(/^\d+$/.test(choice)&&result.rows[Number(choice)-1]){
             let index=Number(choice)-1;
             while(result.rows[index]&&!abort.signal.aborted){
@@ -137,19 +140,20 @@ async function run(db){
                 if(!p||p.status!=='pending'||(await db.query("SELECT id FROM download_jobs WHERE post_id=$1 AND status='downloading'",[id])).rowCount){console.log('Post no longer available for manual handling.');break;}
                 const links=await require('../database/repositories/links').listPostLinks(id,db);
                 const groups=new Map();for(const l of links){const key=l.host_code??l.hostname;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(l);}
-                const ordered=[...groups.values()].flat();redraw(paint('1;36','POST DETAILS')+'\n'+'─'.repeat(60)+'\n'+clean(p.custom_title??p.original_title)+'\n'+clean(result.rows[index].code)+'\nFolder: '+clean(p.folder_relative_path??'Not created')+'\n'+'─'.repeat(60));
+                const ordered=[...groups.values()].flat();redraw(paint('1;36','POST DETAILS')+'\n'+'─'.repeat(60)+'\n'+clean(p.custom_title??p.original_title)+'\n'+clean(result.rows[index].code)+'\nReservation: '+(p.manual_reserved_at?'Manual download reserved':'None')+'\nFolder: '+clean(p.folder_relative_path??'Not created')+'\n'+'─'.repeat(60));
                 for(const [host,items] of groups){console.log(paint('1;36',clean(host)));for(const l of items)console.log(`  [${ordered.indexOf(l)+1}] ${paint(['dead','disabled'].includes(l.status)?'31':'32',clean(l.status))} ${clean(l.url)}`);}
-                const c=(await ask('[O] Original [H] Host links [C] Create/open folder [M] Complete [N/P] Post [B] Back: ')).toLowerCase();
+                const c=(await ask('[O] Original [H] Host links [C] Create/open folder [M] Complete [U] Release reservation [N/P] Post [B] Back: ')).toLowerCase();
                 try{
                     if(c==='b')break;
                     if(c==='n'||c==='p'){index+=c==='n'?1:-1;continue;}
-                    if(c==='o')await openTarget(p.current_url??p.original_url);
-                    else if(c==='h'){const host=await ask('Host name/code shown above: ');for(const l of groups.get(host)??[])if(!['dead','disabled'].includes(l.status))await openTarget(l.url);}
+                    if(c==='u'){if((await ask('Release reservation? (y/N): ')).toLowerCase()==='y')await reserve(id,false);}
+                    else if(c==='o')await openTarget(p.current_url??p.original_url);
+                    else if(c==='h'){const host=await ask('Host name/code shown above: ');const available=(groups.get(host)??[]).filter(l=>!['dead','disabled'].includes(l.status));if(available.length){available.forEach(l=>safeUrl(l.url));await reserve(id,true);for(const l of available)await openTarget(l.url);}}
                     else if(c==='c')await openTarget(await createFolder(id),'folder');
                     else if(c==='m'){
                         if(!p.folder_relative_path){const action=await ask('1 Create/open folder, 2 Complete without folder, 3 Cancel: ');if(action==='1'){await openTarget(await createFolder(id),'folder');continue;}if(action!=='2')continue;}
                         if((await ask('Confirm entire post downloaded? (y/N): ')).toLowerCase()==='y'){await require('../database/repositories/completion').completeManualPost(id);console.log('Marked completed.');break;}
-                    }else if(/^\d+$/.test(c)&&ordered[Number(c)-1]){const l=ordered[Number(c)-1];if(['dead','disabled'].includes(l.status))console.log('Link unavailable.');else await openTarget(l.url);}
+                    }else if(/^\d+$/.test(c)&&ordered[Number(c)-1]){const l=ordered[Number(c)-1];if(['dead','disabled'].includes(l.status))console.log('Link unavailable.');else {safeUrl(l.url);await reserve(id,true);await openTarget(l.url);}}
                 }catch(e){console.log('Action failed: '+clean(e.message));await ask('Press Enter to continue: ');}
             }
         }

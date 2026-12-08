@@ -311,6 +311,7 @@ async function claimNextDownloadJob(
             ON h.id = dj.host_id
 
         WHERE (p.status = 'pending' OR (p.status = 'completed' AND dj.is_redownload))
+          AND p.manual_reserved_at IS NULL
 
           AND h.enabled = TRUE
 
