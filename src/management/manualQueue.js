@@ -67,14 +67,7 @@ async function createFolder(postId){
         return dir;
     });
 }
-const clean=v=>String(v??'').replace(/[\x00-\x1f\x7f-\x9f]/g,' ');
-// Keep rendering independent of database and filesystem operations.
-const tty=()=>Boolean(process.stdin.isTTY&&process.stdout.isTTY);
-const paint=(code,value)=>tty()?`\x1b[${code}m${value}\x1b[0m`:value;
-function fit(value,width){
-    const chars=Array.from(clean(value));
-    return chars.length>width?chars.slice(0,Math.max(0,width-1)).join('')+'…':chars.join('')+' '.repeat(Math.max(0,width-chars.length));
-}
+const {clean,tty,paint,fit,redraw}=require('../ui/terminal');
 function renderPage(result,options,selected=0,width=process.stdout.columns||100){
     const titleWidth=Math.max(12,width-49);
     const line='─'.repeat(Math.max(20,Math.min(width-1,120)));
@@ -93,7 +86,6 @@ function renderPage(result,options,selected=0,width=process.stdout.columns||100)
     out.push(line,'↑/↓ Select  Enter Open  N/P Page  / Search  F Filter  L Size','G Jump  R Refresh  Q Quit  (numbers also work)');
     return out.join('\n');
 }
-function redraw(text){if(tty())process.stdout.write('\x1b[2J\x1b[H');console.log(text);}
 // Raw mode is used only during selection; ordinary readline handles text prompts.
 async function selectPage(rl,result,options,abort){
     if(!tty()){console.log(renderPage(result,options));return (await rl.question('Choice: ',{signal:abort.signal})).trim();}
