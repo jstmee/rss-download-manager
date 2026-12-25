@@ -1,4 +1,4 @@
-# Command reference — v2.0.0-beta.1
+# Command reference — v2.0.0-beta.3
 
 Run from the repository root. Examples use fictional post identifiers. See README.md for setup and safety. Commands that change records should be used only on the intended active profile.
 
@@ -19,6 +19,7 @@ Run from the repository root. Examples use fictional post identifiers. See READM
 | `test:config` | `node --test tests/config-validation.test.js` |
 | `test:backup` | `node --test --test-concurrency=1 tests/backup.test.js` |
 | `release` | `node release.js` |
+| `auth` | `node scripts/auth.js` |
 | `download` | `node scripts/download-cloudfam.js` |
 | `db:check` | `node scripts/check-database.js` |
 | `db:migrate` | `node-pg-migrate` |
@@ -155,7 +156,7 @@ Prefix with `npm run manage --`.
 | `register-folder POST STORAGE_ID RELATIVE_PATH` | Optional recursive registration |
 | `import-file POST` | Interactive import (optional) |
 | `import-file POST FILE_ID STORAGE_ID RELATIVE_PATH [confirm]` | Optional file import |
-| `cleanup-staging [confirm]` | Preview/apply verified cleanup; stop services |
+| `cleanup-staging [confirm]` | Preview/apply verified cleanup and recognized empty staging directory cleanup; stop services |
 | `redownload POST [PROVIDER] [confirm]` | Preview/queue a new download of a completed post |
 | `redownload POST [PROVIDER] --files LINK_ID[,LINK_ID] [confirm]` | Selected previously completed links, not file IDs |
 | `transfers POST` | Optional external transfer history |
@@ -170,6 +171,8 @@ Prefix with `npm run manage --`.
 | `add-host CODE NAME` | Add manual-only host |
 | `add-domain HOST_ID DOMAIN` | Map domain |
 | `enable-host ID`, `disable-host ID` | Toggle host |
+| `enable-auto-host ID`, `disable-auto-host ID` | Toggle automatic downloads (Cloudfam only) |
+| `host-priority ID PRIORITY` | Set provider priority (lower is preferred) |
 | `refresh-hosts` | Refresh mappings and eligibility |
 
 Optional import and transfer commands are retained in source but not required in the normal workflow. No automatic external upload is implemented. `help` does not enumerate every dispatcher command; this reference includes those additional commands.
@@ -192,3 +195,7 @@ Prefix with `npm run config --`: `help`, `show`, `set NAME VALUE`.
 | rss-max-posts | 1–1000 | 20 |
 
 Disk buffer is edited in `.env`, not through `config set`. `npm run db:seed` reads local `database-seed.json`; `npm run db:migrate-domain -- PATH` accepts a domain-change configuration file. Review the example schemas before use. Do not commit actual feed URLs or credentials.
+
+## Cloudfam authentication
+
+Run `npm run auth -- cloudfam` or append an original authorized HTTPS Cloudfam URL. Stop workers and other browser sessions first. Confirm, authenticate in the visible browser, then press Enter. Detected downloads are cancelled; authentication is not independently verified.

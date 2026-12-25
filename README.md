@@ -1,6 +1,6 @@
 # RSS Download Manager
 
-PostgreSQL-based RSS monitoring, automatic downloading and manual download tracking for files you own or are authorized to download. Version: 2.0.0-beta.1 (prerelease).
+PostgreSQL-based RSS monitoring, automatic downloading and manual download tracking for files you own or are authorized to download. Version: 2.0.0-beta.3 (prerelease).
 
 ## Quick reference
 
@@ -23,7 +23,7 @@ Press Ctrl+C to stop services. Allow shutdown to finish before closing the termi
 
 1. Install Node.js 26 or later, npm, Git and PostgreSQL (including `psql`, `pg_dump`, `pg_restore` on PATH). PostgreSQL 19 was used in development.
 2. Clone your repository and check out the intended development or release branch. Run `npm ci` from its root (requires the committed lockfile), then `npx playwright install chromium`.
-3. For a fresh installation without `.env`, run `npm run setup` and supply your PostgreSQL administrator credentials interactively. This creates the main database, application role, schema and local provisioning credentials. Do not copy `.env.example` before this fresh setup: an existing `.env` is treated as an already configured database. Existing installations can retain their configuration and run `npm run db:up` after backing up. Setup does not create the separate test database.
+3. For a fresh installation without `.env`, run `npm run setup` and supply your PostgreSQL administrator credentials interactively. This creates a uniquely named main database and application role, schema, default hosts and local provisioning credentials. Do not copy `.env.example` before this fresh setup: an existing `.env` is treated as an already configured database. Existing installations can retain their configuration and run `npm run db:up` after backing up. Setup does not create the separate test database.
 
 4. For automated tests, create the dedicated test role and database using `psql -U postgres` (one statement at a time):
 
@@ -52,19 +52,11 @@ npm run manage -- add-website example "Example Website" example.com
 npm run manage -- websites
 npm run manage -- add-feed 1 news https://example.com/rss 60
 npm run manage -- feeds
-npm run manage -- add-host cloudfam Cloudfam
 npm run manage -- hosts
-npm run manage -- add-domain 1 cloudfam.io
 npm run manage -- refresh-hosts
 ```
 
-`add-host` creates a manual-only host. Cloudfam must also have automatic downloading enabled in the database before the worker can use it. On a fresh database, after registering Cloudfam, an administrator of the application database can run the following SQL (only if you have a valid premium account):
-
-```sql
-UPDATE hosts SET automatic_download_enabled = true, priority = 1 WHERE code = 'cloudfam';
-```
-
-Run `npm run manage -- refresh-hosts` afterward. Other providers should remain manual-only unless an appropriate downloader is implemented. The existing `db:seed` command can also populate the catalog from local seed configuration; consult the actual `scripts/seed-database.js` for its format. Never commit real seed URLs or credentials. Feed polling intervals are seconds, distinct from the scheduler polling interval in `.env`.
+Fresh setup registers seven supported hosts, with Cloudfam enabled for automatic downloads at priority 1. Other hosts are manual-only. Existing catalogs are preserved. Use `npm run manage -- hosts` and select a host to toggle automatic downloads (A) or change priority (P). Only Cloudfam supports automatic downloading. Lower priority numbers are preferred. For direct commands, use `enable-auto-host ID`, `disable-auto-host ID` and `host-priority ID PRIORITY` with the management command prefix. `add-host` creates a manual-only host. Authenticate before starting automatic downloads. The existing `db:seed` command can also populate the catalog from local seed configuration; consult the actual `scripts/seed-database.js` for its format. Never commit real seed URLs or credentials. Feed polling intervals are seconds, distinct from the scheduler polling interval in `.env`.
 
 For interactive setup, run `npm run manage -- add-feed` or `npm run manage -- add-website` without arguments.
 
@@ -72,7 +64,17 @@ Other catalog commands (prefix each with `npm run manage --`): `enable-feed ID`,
 
 ## Cloudfam authentication
 
-Use your own premium key. Initialize the persistent Chromium profile through the existing visible-browser diagnostic script (`node scripts/test-cloudfam.js "YOUR_AUTHORIZED_CLOUDFAM_URL"`), if present in your checkout. Close the overlay and enter the key when requested. The diagnostic may download a file. Subsequent worker sessions reuse `.auth/cloudfam`. Stop other browser sessions using that profile first. Never commit the profile or key. If authentication expires, repeat the initialization. The native downloader obtains a signed URL and supports Range-based resume when identity checks succeed.
+Stop all workers and other sessions using the shared browser profile. Run:
+
+```cmd
+npm run auth -- cloudfam
+```
+
+Optionally supply an original authorized HTTPS Cloudfam file URL as the next argument. Confirm the prompt, enter your own premium key in the visible browser if requested, and press Enter in CMD when finished. Detected downloads are cancelled; authentication success is not independently verified. Subsequent worker sessions reuse `.auth/cloudfam`. Never commit the profile or key. Repeat authentication if it expires. The native downloader supports Range-based resume when identity checks succeed.
+
+## Download reliability
+
+Redirected HTTP 404 responses are recognized as missing files. Ambiguous browser timeouts retain bounded job retries without incrementing the provider circuit breaker. Other eligible jobs can continue. Confirmed network/server failures and rate limits still affect provider protection. Multipart jobs may still be delayed by a failing file.
 
 ## Daily management
 
@@ -137,11 +139,11 @@ npm run config -- set download-mode automatic
 npm run config -- set download-delay 60
 ```
 
-Profiles require one-time setup provisioning. Stop services and management sessions before switching or changing settings. A copied catalog does not copy post history. Profiles have separate databases and download/staging paths; the Cloudfam browser profile is shared, so do not run simultaneous workers across profiles. Combined startup writes monitor output to `logs/<profile>/rss-monitor.log` and leaves worker prompts in the terminal.
+Profiles require one-time setup provisioning. Stop services and management sessions before switching or changing settings. New profiles receive unique database names. A copied catalog does not copy post history; profiles created without a copied catalog receive default hosts. Profiles have separate databases and download/staging paths; the Cloudfam browser profile is shared, so do not run simultaneous workers across profiles. Combined startup writes monitor output to `logs/<profile>/rss-monitor.log` and leaves worker prompts in the terminal.
 
 Worker modes: manual (Enter before/after files, A enables automatic for this session, Q stops), delayed (waits configured seconds), automatic (no prompts). The disk buffer is set directly in the active `.env` using `WORKER_DISK_BUFFER_GIB` (integer 0–1024). Code default is 5 GiB; the supplied example sets 15 GiB. The worker checks remaining bytes plus buffer before writing, and accounts for recovery copies. Insufficient space schedules a retry after 60 seconds; other eligible jobs may proceed. This is not a guarantee against concurrent disk consumption. Cross-drive promotion is unsupported.
 
-Staging cleanup defaults to automatic; use `npm run config -- set staging-cleanup manual` to disable automatic cleanup. Stop services before `npm run manage -- cleanup-staging` (preview) or `npm run manage -- cleanup-staging confirm`. Only verified committed staging copies are eligible; unresolved partial data is retained.
+Staging cleanup defaults to automatic; use `npm run config -- set staging-cleanup manual` to disable automatic cleanup. Stop services before `npm run manage -- cleanup-staging` (preview) or `npm run manage -- cleanup-staging confirm`. Verified committed staging copies and recognized empty staging directories are eligible; unresolved partial data is retained.
 
 ## Collections
 
@@ -245,4 +247,4 @@ Only safe example configuration should be tracked. This check does not inspect G
 
 ## Release status and deferred work
 
-This is a beta, not a stable release. Earlier user-reported tests passed for core downloads, resume, manual confirmation, chronological claiming and disk-space calculations. Final regression on this exact snapshot, live manual/automatic concurrency, simultaneous reservation race verification, active-download graceful shutdown, fresh installation and profile-specific restore remain unverified. Physical file organization, collection suggestions, archive creation/passwords, BLAKE3, Telegram/cloud uploads, dashboard and cloud deployment are deferred. Do not use `npm run release`: its legacy archive allowlist omits migrations and scripts. Use a Git tag and GitHub source archive instead. See COMMANDS.md for the full command inventory.
+This is a beta, not a stable release. Earlier user-reported tests passed for core downloads, resume, manual confirmation, chronological claiming and disk-space calculations. The user reported passing targeted and full regression tests for beta.3. Live verification of the new setup, authentication and circuit behavior remains outstanding, as do live reservation races and active-download shutdown. The npm audit reported nine known vulnerabilities (eight high, one moderate) in the Cheerio dependency tree; remediation is deferred. Avoid untrusted feeds and review these issues before public deployment. Physical file organization, collection suggestions, archive creation/passwords, BLAKE3, Telegram/cloud uploads, dashboard and cloud deployment are deferred. Do not use `npm run release`: its legacy archive allowlist omits migrations and scripts. Use a Git tag and GitHub source archive instead. See COMMANDS.md for the full command inventory.

@@ -2,6 +2,32 @@
 
 All notable changes to RSS Download Manager will be documented in this file.
 
+## [2.0.0-beta.3] — prerelease
+
+### Added and changed
+
+- Unique database and application role names for fresh installations; unique database names for new profiles.
+- Default host registration for fresh databases and profiles without copied catalogs.
+- Automatic host toggles and provider priority controls in the management UI and CLI.
+- Dedicated `npm run auth -- cloudfam` command using the persistent browser profile.
+- Folder naming no longer requires legacy `config.json`.
+- Redirected Cloudfam HTTP 404 detection.
+- Cleanup of recognized empty staging directories while preserving partial data.
+- Ambiguous browser timeouts no longer increment the provider circuit breaker; bounded job retries remain.
+
+### Verification and limitations
+
+- User reported all targeted and full regression tests passed on Windows.
+- Fresh beta.3 installation and live authentication/circuit behavior still require verification.
+- Dedicated stream-only detection is out of scope; ambiguous pages retain timeout handling.
+- Nine known npm audit vulnerabilities (eight high, one moderate) in the Cheerio dependency tree remain unresolved. Remediation is deferred.
+- No new dependencies or schema migrations in these batches.
+
+## [2.0.0-beta.2] — prerelease
+
+- Unified interactive terminal UI for management, catalog, collections and settings.
+- Readable worker progress and RSS feed overview.
+
 ## [2.0.0-beta.1] — prerelease
 
 - PostgreSQL schema, independent RSS monitor and worker, transactional claims and leases, duplicate prevention and domain history.
