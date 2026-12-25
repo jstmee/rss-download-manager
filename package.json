@@ -51,7 +51,8 @@
     "db:backup:daily": "node scripts/database-backup.js daily",
     "profile": "node scripts/profile.js",
     "setup": "node scripts/setup.js",
-    "config": "node scripts/config.js"
+    "config": "node scripts/config.js",
+    "auth": "node scripts/auth.js"
   },
   "keywords": [],
   "type": "commonjs",

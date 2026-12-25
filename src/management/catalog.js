@@ -6,8 +6,8 @@ const domains = require('../database/repositories/websiteDomains');
 const links = require('../database/repositories/links');
 const pool = require('../database/pool');
 const {withTransaction} = require('../database/transaction');
-const names = ['websites','feeds','hosts','add-website','add-feed','enable-feed','disable-feed','add-host','add-domain','enable-host','disable-host','refresh-hosts'];
-const help = 'Catalog: websites | feeds | hosts | add-website CODE NAME DOMAIN | add-feed WEBSITE_ID CODE URL [SECONDS] | enable-feed ID | disable-feed ID | add-host CODE NAME | add-domain HOST_ID DOMAIN | enable-host ID | disable-host ID | refresh-hosts.';
+const names = ['websites','feeds','hosts','add-website','add-feed','enable-feed','disable-feed','add-host','add-domain','enable-host','disable-host','refresh-hosts','enable-auto-host','disable-auto-host','host-priority'];
+const help = 'Catalog: websites | feeds | hosts | add-website CODE NAME DOMAIN | add-feed WEBSITE_ID CODE URL [SECONDS] | enable-feed ID | disable-feed ID | add-host CODE NAME | add-domain HOST_ID DOMAIN | enable-host ID | disable-host ID | enable-auto-host ID | disable-auto-host ID | host-priority ID PRIORITY | refresh-hosts.';
 function code(value,max=20) {
     if (!value || value.length>max || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw new Error('Invalid code.');
     return value;
@@ -45,6 +45,30 @@ async function execute(command,args,db,id) {
         const result=await (command.endsWith('feed')?feeds.setFeedEnabled:hosts.setHostEnabled)(id(args[0]),command.startsWith('enable'),db);
         if (!result) throw new Error('Record not found.');
         return result;
+    }
+    if (['enable-auto-host','disable-auto-host','host-priority'].includes(command)) {
+        const {parsePriority,validateAutomaticHost}=require('./hostSettings');
+        if(args.length !== (command==='host-priority'?2:1)) throw Error(help);
+        const hostId=id(args[0]);
+        return transaction(async client=>{
+            // Lock affected posts before changing host settings, matching worker lock order.
+            const affected=await client.query(`SELECT p.* FROM posts p WHERE p.status='pending' AND EXISTS (SELECT 1 FROM post_links l WHERE l.post_id=p.id AND l.host_id=$1) ORDER BY p.id FOR UPDATE OF p`,[hostId]);
+            const host=await hosts.getHostById(hostId,client);
+            if(!host) throw Error('Host not found.');
+            let result;
+            if(command==='host-priority') {
+                result=(await client.query('UPDATE hosts SET priority=$2,updated_at=NOW() WHERE id=$1 RETURNING *',[hostId,parsePriority(args[1])])).rows[0];
+            } else {
+                const enabled=command==='enable-auto-host';
+                if(enabled) validateAutomaticHost(host);
+                result=await hosts.setAutomaticDownloadEnabled(hostId,enabled,client);
+                if(enabled) for(const post of affected.rows) {
+                    const eligible=await getEligibleAutomaticLinks(post.id,client);
+                    await planDownloadJob({post,previousEligibleLinks:eligible},client);
+                }
+            }
+            return result;
+        });
     }
     if (command==='refresh-hosts' && !args.length) return transaction(async client=>{
         // Serialize with job claiming and link edits; do not alter active downloads.
