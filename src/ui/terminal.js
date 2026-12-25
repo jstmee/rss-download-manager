@@ -1,3 +1,4 @@
+const {activeProfile}=require('./profileLabel');
 const {createInterface}=require('node:readline/promises');
 const {emitKeypressEvents}=require('node:readline');
 const clean=value=>String(value??'').replace(/[\x00-\x1f\x7f-\x9f]/g,' ');
@@ -5,7 +6,7 @@ const tty=()=>Boolean(process.stdin.isTTY&&process.stdout.isTTY);
 const paint=(code,value)=>tty()&&!process.env.NO_COLOR?`\x1b[${code}m${value}\x1b[0m`:value;
 function fit(value,width){const chars=Array.from(clean(value));return chars.length>width?chars.slice(0,Math.max(0,width-1)).join('')+'…':chars.join('')+' '.repeat(Math.max(0,width-chars.length));}
 const rule=(width=process.stdout.columns||100)=>'─'.repeat(Math.max(10,Math.min(width-1,120)));
-const heading=name=>paint('1;36','RSS DOWNLOAD MANAGER / '+clean(name).toUpperCase());
+const heading=name=>paint('1;36','RSS DOWNLOAD MANAGER / '+clean(name).toUpperCase())+'\nActive profile: '+paint('32',activeProfile());
 function status(value){const s=clean(value);return paint(/failed|dead|error/i.test(s)?'31':/completed|downloaded/i.test(s)?'32':/partial|ignored|no_preferred|interrupted/i.test(s)?'33':'36',s);}
 function redraw(text){if(tty())process.stdout.write('\x1b[2J\x1b[H');console.log(text);}
 async function select(rl,draw,count,signal,extraKeys=""){

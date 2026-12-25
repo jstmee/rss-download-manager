@@ -31,6 +31,7 @@ async function main(args = process.argv.slice(2)) {
     const {read, write, validate, idle, nameOK} = require('./profile');
     const active = path.join(root, '.env');
     if (action === 'show' && args.length === 1) {
+        if(require('../src/ui/terminal').tty()) { const v=require('./settingsVisual'); return v.browse('Settings',async()=>{const c=read(active);validate(c);return Object.entries(fields).map(([name,[key,fallback]])=>({name,value:c[key]??fallback,label:name+' = '+(c[key]??fallback)}));},async(row,rl)=>{await v.details('Setting',{Name:row.name,Current:row.value,Allowed:fields[row.name].slice(2).flat().join(' / ')},rl);const value=(await rl.question('New value (blank to cancel): ')).trim();if(value){validateValue(row.name,value);if(await v.confirm(rl))await main(['set',row.name,value]);}}); }
         const c = read(active); validate(c);
         console.log('Profile: ' + (c.RSS_PROFILE || 'main'));
         for (const [name, [key, fallback]] of Object.entries(fields)) console.log(`${name}: ${c[key] ?? fallback}`);

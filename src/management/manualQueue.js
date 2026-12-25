@@ -67,11 +67,11 @@ async function createFolder(postId){
         return dir;
     });
 }
-const {clean,tty,paint,fit,redraw}=require('../ui/terminal');
+const {clean,tty,paint,fit,redraw,heading}=require('../ui/terminal');
 function renderPage(result,options,selected=0,width=process.stdout.columns||100){
     const titleWidth=Math.max(12,width-49);
     const line='─'.repeat(Math.max(20,Math.min(width-1,120)));
-    const out=[paint('1;36','RSS DOWNLOAD MANAGER  /  MANUAL QUEUE'),line,
+    const out=[heading('manual queue'),line,
         `Matching posts: ${result.total}   Page ${result.page}/${result.pages}   Oldest first`,
         `Filter: ${clean(options.filter)}   Search: ${clean(options.search)||'—'}`,line,
         `    ${fit('POST TITLE',titleWidth)}  ${fit('PUBLISHED',10)}  STATUS`];
@@ -132,7 +132,7 @@ async function run(db){
                 if(!p||p.status!==(options.filter==='ignored'?'ignored':'pending')||(await db.query("SELECT id FROM download_jobs WHERE post_id=$1 AND status='downloading'",[id])).rowCount){console.log('Post no longer available for manual handling.');break;}
                 const links=await require('../database/repositories/links').listPostLinks(id,db);
                 const groups=new Map();for(const l of links){const key=l.host_code??l.hostname;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(l);}
-                const ordered=[...groups.values()].flat();redraw(paint('1;36','POST DETAILS')+'\n'+'─'.repeat(60)+'\n'+clean(p.custom_title??p.original_title)+'\n'+clean(result.rows[index].code)+'\nReservation: '+(p.manual_reserved_at?'Manual download reserved':'None')+'\nFolder: '+clean(p.folder_relative_path??'Not created')+'\n'+'─'.repeat(60));
+                const ordered=[...groups.values()].flat();redraw(heading('post details')+'\n'+'─'.repeat(60)+'\n'+clean(p.custom_title??p.original_title)+'\n'+clean(result.rows[index].code)+'\nReservation: '+(p.manual_reserved_at?'Manual download reserved':'None')+'\nFolder: '+clean(p.folder_relative_path??'Not created')+'\n'+'─'.repeat(60));
                 for(const [host,items] of groups){console.log(paint('1;36',clean(host)));for(const l of items)console.log(`  [${ordered.indexOf(l)+1}] ${paint(['dead','disabled'].includes(l.status)?'31':'32',clean(l.status))} ${clean(l.url)}`);}
                 if(p.status==='ignored'){
                     console.log('Ignore reason: '+clean(p.ignore_reason));

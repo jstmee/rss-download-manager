@@ -11,7 +11,7 @@ Run commands from the project directory in Windows CMD.
 | `npm run all` | Run monitor and worker together |
 | `npm start` | RSS monitor only |
 | `npm run worker` | Download worker only |
-| `npm run stats` | Post and job totals |
+| `npm run manage -- stats` | Post and job totals |
 | `npm run manage -- topic 149842` | Search external topic ID across websites |
 | `npm run manage -- topic example_149842` | Search a specific website |
 | `npm run manage -- help` | Management command reference |

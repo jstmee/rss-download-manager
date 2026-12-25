@@ -1,3 +1,4 @@
+const { activity, banner } = require("../ui/activity");
 const { createVerification } = require("./verification");
 const pool = require("../database/pool");
 const { randomUUID } = require("node:crypto");
@@ -22,9 +23,9 @@ async function main() {
     try {
         const config = loadWorkerConfig();
         const verification = createVerification({ stop });
-        console.log(`Download verification mode: ${verification.mode}`);
+
         const workerId = `${config.machineId}-${randomUUID()}`;
-        console.log(`Download worker: ${workerId}`);
+        banner("Download worker", { Database: process.env.PGDATABASE, Worker: workerId, Verification: verification.mode, "Polling (ms)": config.pollIntervalMs, Downloads: config.downloadDirectory, Staging: config.stagingDirectory, Shutdown: "Ctrl+C" });
         let locations = await initializeStorage(config);
         if (process.argv.includes("--stage-one")) {
             const result = await runStagingPilot({ config, workerId, locations, signal: controller.signal, verification });
@@ -51,6 +52,7 @@ async function main() {
                         try { await cleanupCompletedJob(result.jobId, opts.locations, opts.signal); }
                         catch { console.warn("Staging cleanup deferred."); }
                     }
+                    if (result.status === "completed") activity("WORKER", `Job ${result.jobId} completed`, "success");
                     return result;
                 };
                 if (process.argv.includes("--unified-one")) {

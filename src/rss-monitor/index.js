@@ -1,4 +1,7 @@
+const { banner } = require("../ui/activity");
 const pool = require("../database/pool");
+const { listFeeds } = require("../database/repositories/feeds");
+const { formatFeedOverview } = require("./feedOverview");
 
 const {
     loadMonitorConfig
@@ -82,49 +85,22 @@ async function main() {
 
         const database = result.rows[0];
 
-        console.log(
-            "\nRSS Download Manager - RSS Monitor"
-        );
+        banner("RSS monitor", {
+            Database: database.database,
+            "Database user": database.username,
+            "Polling (seconds)": config.pollIntervalMs / 1000,
+            "Fetch timeout (s)": config.fetchTimeoutMs / 1000,
+            "Concurrent feeds": config.maxConcurrentFeeds,
+            "Posts per feed": config.maxPostsPerFeed,
+            "Response limit (MiB)": config.maxResponseBytes / 1024 / 1024,
+            Status: "Monitor lock acquired"
+        });
 
-        console.log(
-            "=================================="
-        );
-
-        console.log(
-            `Database: ${database.database}`
-        );
-
-        console.log(
-            `Database user: ${database.username}`
-        );
-
-        console.log(
-            `Scheduler polling: ${config.pollIntervalMs / 1000} seconds`
-        );
-
-        console.log(
-            `Fetch timeout: ${config.fetchTimeoutMs / 1000} seconds`
-        );
-
-        console.log(
-            `Concurrent feeds: ${config.maxConcurrentFeeds}`
-        );
-
-        console.log(
-            `Maximum posts per feed: ${config.maxPostsPerFeed}`
-        );
-
-        console.log(
-            `Maximum response: ${config.maxResponseBytes / 1024 / 1024} MiB`
-        );
-
-        console.log(
-            "\nRSS monitor lock acquired."
-        );
-
-        console.log(
-            "RSS monitor configuration loaded successfully."
-        );
+        const feeds = await listFeeds();
+        shutdownController.signal.throwIfAborted();
+        console.log(formatFeedOverview(feeds, {
+            color: Boolean(process.stdout.isTTY && !process.env.NO_COLOR)
+        }));
 
         await runScheduler({
             config,

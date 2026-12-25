@@ -51,6 +51,12 @@ function formatTime(seconds) {
         .join(":");
 }
 
+function progressBar(percentage, width = 20) {
+    if (!Number.isFinite(percentage)) return '';
+    const filled = Math.round(Math.max(0, Math.min(100, percentage)) / 100 * width);
+    return '[' + '#'.repeat(filled) + '-'.repeat(width - filled) + ']';
+}
+
 function createProgressTracker(
     totalBytes,
     initialBytes = 0
@@ -107,7 +113,7 @@ function createProgressTracker(
             : "Unknown";
 
         const message =
-            `${percentageText} | ` +
+            `${percentageText} ${progressBar(percentage)} | ` +
             `${formatBytes(downloadedBytes)} / ` +
             `${totalText} | ` +
             `${formatBytes(speed)}/s | ` +
@@ -128,6 +134,7 @@ function createProgressTracker(
 }
 
 module.exports = {
+    progressBar,
     formatBytes,
     formatTime,
     createProgressTracker

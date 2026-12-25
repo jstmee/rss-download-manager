@@ -1,3 +1,4 @@
+const { activity } = require("../ui/activity");
 const cheerio = require("cheerio");
 
 const { parseRSS } = require("../rss");
@@ -296,7 +297,7 @@ async function processFeed(feed, { config, signal }) {
 
     await markFeedSuccess(feed.id);
 
-    console.log(
+    activity("RSS",
       `Feed ${feed.code}: ` +
         `${summary.newPosts} new posts, ` +
         `${summary.existingPosts} existing posts, ` +
@@ -304,8 +305,8 @@ async function processFeed(feed, { config, signal }) {
         `${summary.newLinks} new links.`,
     );
 
-    console.log(
-      `Download jobs: ` +
+    activity("RSS",
+      `Feed ${feed.code} | Download jobs: ` +
         `${summary.createdJobs} created, ` +
         `${summary.assignedJobs} host assigned, ` +
         `${summary.requeuedJobs} requeued, ` +

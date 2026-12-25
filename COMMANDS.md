@@ -45,17 +45,6 @@ Run from the repository root. Examples use fictional post identifiers. See READM
 | `test:all` | `npm test && npm run test:db` |
 | `legacy:start` | `node index.js` |
 | `legacy:check` | `node check-config.js` |
-| `stats` | `node src/management/index.js stats` |
-| `pending` | `node src/management/index.js pending` |
-| `completed` | `node src/management/index.js completed` |
-| `ignored` | `node src/management/index.js ignored` |
-| `queued` | `node src/management/index.js queued` |
-| `failed` | `node src/management/index.js failed` |
-| `partial` | `node src/management/index.js partial` |
-| `interrupted` | `node src/management/index.js interrupted` |
-| `downloading` | `node src/management/index.js downloading` |
-| `no-host` | `node src/management/index.js no-host` |
-| `retry-scheduled` | `node src/management/index.js retry-scheduled` |
 | `db:backup` | `node scripts/database-backup.js create` |
 | `db:backup:list` | `node scripts/database-backup.js list` |
 | `db:backup:verify` | `node scripts/database-backup.js verify` |
@@ -69,6 +58,8 @@ Run from the repository root. Examples use fictional post identifiers. See READM
 Legacy scripts (`legacy:*`, `release`, legacy test helpers) are retained; do not use `release` to package the PostgreSQL beta. `db:down` is a schema rollback, not a backup restore.
 
 ## Daily management
+
+Use `npm run manage -- help` for the terminal command reference. Interactive screens show the active profile.
 
 The following commands are arguments to `npm run manage --` unless otherwise stated. Replace example identifiers with actual records.
 

@@ -12,6 +12,9 @@ async function main(){
         if(json&&args[0]==="manual-queue")throw Error("Manual queue requires interactive output.");
         if(!json&&ui.tty()&&args.length===1&&visual.lists.includes(args[0])){await visual.browse(pool,args[0],execute);return;}
         if(!json&&ui.tty()&&args.length===1&&args[0]==="stats"){await visual.dashboard(pool,execute);return;}
+        if(!json&&ui.tty()&&args.length===1&&['collections','unassigned'].includes(args[0])){
+            await require('./collectionsVisual').browse(pool,execute,args[0]);return;
+        }
         const catalogVisual=require('./catalogVisual');
         if(!json&&ui.tty()&&args.length===1&&catalogVisual.lists.includes(args[0])){
             await catalogVisual.browse(pool,args[0],execute,(website,feed)=>withTransaction(async db=>{
@@ -29,13 +32,15 @@ async function main(){
                 return execute(['add-feed',String(row.id),...feed],db);
             })) : await execute(args,pool);
         if(json) console.log(JSON.stringify(result,null,2));
+        else if(ui.tty()&&(!args.length||args[0]==="help")) console.log(require("./helpVisual").renderHelp(result));
         else if(ui.tty()&&args[0]==="topic"&&typeof result==="string")console.log(visual.renderDetail(result));
         else if(ui.tty()&&args[0]==="info"&&result?.post){console.log(visual.renderDetail(await execute(["topic",result.post.post_code],pool)));console.log("Full history and metadata: repeat with --json");}
         else if(Array.isArray(result)) console.table(result);
         else if(typeof result==='string') console.log(result);
         else console.log(JSON.stringify(result,null,2));
     } catch(error){
-        console.error('Management command failed:',error.message);
+        console.error('Management command failed:',require('../ui/terminal').clean(error.message));
+        if(require('../ui/terminal').tty()) console.error('Command reference: npm run manage -- help');
         process.exitCode=1;
     } finally { await pool.end(); }
 }

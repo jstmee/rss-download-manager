@@ -1,3 +1,4 @@
+const { activity } = require("../ui/activity");
 const { diskBufferBytes, requireDiskSpace } = require('../downloader/diskSpace');
 const { reportOutcome } = require('../database/repositories/providerHealth');
 const { recoverStagedFile, copyPartialSnapshot } = require('./stagedRecovery');
@@ -37,10 +38,11 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
         if (!links.length || (job.selected_link_ids && links.length !== job.selected_link_ids.length) || links.some(link => link.host_code !== 'cloudfam')) {
             throw Object.assign(new Error('No supported Cloudfam links for this job.'), { code: 'PILOT_UNSUPPORTED_HOST' });
         }
-        console.log(`Claimed job ${job.id}; ${links.length} link(s).`);
+        activity("WORKER", `Claimed job ${job.id}; ${links.length} link(s).`);
         const post = (await pool.query('SELECT p.*, w.code AS website_code, f.code AS feed_code FROM posts p JOIN websites w ON w.id=p.website_id JOIN feeds f ON f.id=p.canonical_feed_id WHERE p.id=$1',[job.post_id])).rows[0];
         const jobFolder = makeJobFolder(post, job.id);
-        console.log(`Post: ${post.custom_title || post.original_title}\nPost URL: ${post.current_url || post.original_url}`);
+        activity("POST", `${post.custom_title || post.original_title}`);
+        activity("POST", `Post URL: ${post.current_url || post.original_url}`);
         for (const [index, link] of links.entries()) {
             heartbeat.assertOwnership();
             const file = await withTransaction(async db => {
@@ -58,7 +60,7 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
                 console.log(`Reused staged file ${file.id}.`);
                 continue;
             }
-            console.log(`Download ${index + 1}/${links.length}: ${link.url}`);
+            activity("FILE", `Download ${index + 1}/${links.length}: ${link.url}`);
             await verification?.pause("Before download", heartbeat.signal);
             heartbeat.assertOwnership();
             const attempt = await startDownloadAttempt({ ...claim, fileId: file.id });
@@ -113,7 +115,8 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
                     status: 'succeeded', bytesAfter: result.size }, db);
             });
             staged++;
-            console.log(`Downloaded: ${result.fileName} | ${result.size} bytes\nStaged at: ${result.filePath}`);
+            activity("FILE", `Downloaded: ${result.fileName} | ${result.size} bytes`, "success");
+            activity("FILE", `Staged at: ${result.filePath}`);
             await verification?.pause("After download (staged; final promotion follows)", heartbeat.signal);
             heartbeat.assertOwnership();
         }
