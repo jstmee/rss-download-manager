@@ -8,6 +8,7 @@ const root = path.resolve(__dirname, '..');
 const base = path.join(root, '.profiles');
 const active = path.join(root, '.env');
 const provisionFile = path.join(base, 'provision.env');
+const { installationNames } = require('./installationNames');
 const secret = () => randomBytes(32).toString('hex');
 function literal(value) { return "'" + value.replaceAll("'", "''") + "'"; }
 async function main() {
@@ -23,10 +24,11 @@ async function main() {
     try {
         if (fs.existsSync(provisionFile)) throw Error('Provisioning already configured; use profile create');
         const existing = fs.existsSync(active);
+        const names = installationNames();
         const config = existing ? read(active) : {
             PGHOST: await ask('PostgreSQL host', 'localhost'),
             PGPORT: await ask('PostgreSQL port', '5432'),
-            PGDATABASE: 'rss_download_manager_dev', PGUSER: 'rss_app', PGPASSWORD: secret(),
+            PGDATABASE: names.database, PGUSER: names.role, PGPASSWORD: secret(),
             RSS_PROFILE: 'main', WORKER_MACHINE_ID: 'main-local',
             WORKER_DOWNLOAD_DIRECTORY: './downloads', WORKER_STAGING_DIRECTORY: './downloads-staging',
             WORKER_DOWNLOAD_MODE: 'manual', WORKER_DOWNLOAD_DELAY_SECONDS: '60'
@@ -53,6 +55,7 @@ async function main() {
             await admin.query(`CREATE DATABASE ${ident(config.PGDATABASE)} OWNER ${ident(config.PGUSER)} ENCODING 'UTF8'`);
             await admin.query(`REVOKE CONNECT ON DATABASE ${ident(config.PGDATABASE)} FROM PUBLIC`);
             migrate(config);
+            await require('./defaultHosts').registerDefaultHosts(config);
             for (const dir of [config.WORKER_DOWNLOAD_DIRECTORY, config.WORKER_STAGING_DIRECTORY]) fs.mkdirSync(path.resolve(root, dir), { recursive: true });
             write(active, encode(config));
         }

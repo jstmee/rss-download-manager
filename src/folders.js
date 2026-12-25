@@ -4,11 +4,13 @@ const crypto = require("node:crypto");
 
 const { spawn } = require("node:child_process");
 
-const config = require("../config.json");
+
 
 // Download directory configuration
 
-const DOWNLOAD_DIR = path.resolve(__dirname, "..", config.downloadDirectory);
+function legacyDownloadDirectory() {
+  return path.resolve(__dirname, "..", require("../config.json").downloadDirectory);
+}
 
 const MAX_FOLDER_LENGTH = 100;
 
@@ -135,7 +137,7 @@ function assignFolderName(post, allPosts) {
 
   while (
     usedNames.has(candidate.toLowerCase()) ||
-    fs.existsSync(path.join(DOWNLOAD_DIR, candidate))
+    fs.existsSync(path.join(legacyDownloadDirectory(), candidate))
   ) {
     attempt++;
 
@@ -200,9 +202,9 @@ function getDownloadFolder(post) {
     throw new Error("Invalid or unsafe folder name");
   }
 
-  const folderPath = path.resolve(DOWNLOAD_DIR, folderName);
+  const folderPath = path.resolve(legacyDownloadDirectory(), folderName);
 
-  if (!isPathInsideDirectory(DOWNLOAD_DIR, folderPath)) {
+  if (!isPathInsideDirectory(legacyDownloadDirectory(), folderPath)) {
     throw new Error("Download folder is outside download directory");
   }
 
@@ -212,7 +214,7 @@ function getDownloadFolder(post) {
 function validateDownloadFolder(post) {
   const folderPath = getDownloadFolder(post);
 
-  const rootInfo = getPathInfo(DOWNLOAD_DIR);
+  const rootInfo = getPathInfo(legacyDownloadDirectory());
 
   if (!rootInfo) {
     return {
@@ -246,7 +248,7 @@ function validateDownloadFolder(post) {
     throw error;
   }
 
-  const realRoot = fs.realpathSync(DOWNLOAD_DIR);
+  const realRoot = fs.realpathSync(legacyDownloadDirectory());
 
   const realFolder = fs.realpathSync(folderPath);
 
@@ -265,14 +267,14 @@ function validateDownloadFolder(post) {
 function createDownloadFolder(post) {
   const folderPath = getDownloadFolder(post);
 
-  const rootInfo = getPathInfo(DOWNLOAD_DIR);
+  const rootInfo = getPathInfo(legacyDownloadDirectory());
 
   if (rootInfo) {
     if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) {
       throw new Error("Unsafe download root directory");
     }
   } else {
-    fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+    fs.mkdirSync(legacyDownloadDirectory(), { recursive: true });
   }
 
   const validation = validateDownloadFolder(post);
