@@ -20,9 +20,13 @@ async function select(rl,draw,count,signal,extraKeys=""){
   let done=false;
   function finish(value,error){if(done)return;done=true;process.stdin.removeListener('keypress',key);signal.removeEventListener('abort',cancel);process.stdin.setRawMode(Boolean(previous));for(const l of listeners)process.stdin.on('keypress',l);if(!signal.aborted)rl.resume();error?reject(error):resolve(value);}
   const cancel=()=>finish('q');
-  function key(str,k={}){if(k.ctrl&&k.name==='c'||k.name==='escape')return finish('q');if(['up','down'].includes(k.name)){selected=Math.max(0,Math.min(count-1,selected+(k.name==='up'?-1:1)));draw(selected);return;}if(k.name==='return'||k.name==='enter')return finish(count?selected:'r');if(str==='/')return finish('s');if(str && str.length===1 && ('npqrs'+extraKeys).includes(str.toLowerCase()))finish(str.toLowerCase());}
+  function key(str,k={}){if(k.ctrl&&k.name==='c'||k.name==='escape')return finish('q');if(['up','down'].includes(k.name)){selected=Math.max(0,Math.min(count-1,selected+(k.name==='up'?-1:1)));try{draw(selected);}catch(e){finish(null,e);}return;}if(k.name==='return'||k.name==='enter')return finish(count?selected:'r');if(str==='/')return finish('s');if(str && str.length===1 && ('npqrs'+extraKeys).includes(str.toLowerCase()))finish(str.toLowerCase());}
   try{process.stdin.setRawMode(true);process.stdin.on('keypress',key);signal.addEventListener('abort',cancel,{once:true});process.stdin.resume();draw(selected);}catch(e){finish(null,e);}
  });
 }
-async function session(fn){const rl=createInterface({input:process.stdin,output:process.stdout});const abort=new AbortController();rl.on('close',()=>abort.abort());rl.on('SIGINT',()=>rl.close());try{return await fn(rl,abort.signal);}catch(e){if(!abort.signal.aborted)throw e;}finally{rl.close();}}
-module.exports={clean,tty,paint,fit,rule,heading,status,redraw,select,session};
+function restoreTerminal(input=process.stdin,output=process.stdout,raw=false){
+ if(input.isTTY&&typeof input.setRawMode==='function'&&Boolean(input.isRaw)!==raw)input.setRawMode(raw);
+ if(output.isTTY)output.write('\x1b[0m\x1b[?25h');
+}
+async function session(fn){const raw=Boolean(process.stdin.isRaw);const rl=createInterface({input:process.stdin,output:process.stdout});const abort=new AbortController();rl.on('close',()=>abort.abort());rl.on('SIGINT',()=>rl.close());try{return await fn(rl,abort.signal);}catch(e){if(!abort.signal.aborted)throw e;}finally{try{rl.close();}finally{restoreTerminal(process.stdin,process.stdout,raw);}}}
+module.exports={clean,tty,paint,fit,rule,heading,status,redraw,select,session,restoreTerminal};

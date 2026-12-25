@@ -112,6 +112,7 @@ async function selectPage(rl,result,options,abort){
     });
 }
 async function run(db){
+    const raw=Boolean(process.stdin.isRaw);
     const rl=createInterface({input:process.stdin,output:process.stdout});
     const abort=new AbortController();rl.on('close',()=>abort.abort());rl.on('SIGINT',()=>rl.close());
     const ask=async prompt=>(await rl.question(prompt,{signal:abort.signal})).trim();
@@ -166,6 +167,6 @@ async function run(db){
                 }catch(e){console.log('Action failed: '+clean(e.message));await ask('Press Enter to continue: ');}
             }
         }
-    }}catch(e){if(!abort.signal.aborted)throw e;}finally{rl.close();}
+    }}catch(e){if(!abort.signal.aborted)throw e;}finally{try{rl.close();}finally{require('../ui/terminal').restoreTerminal(process.stdin,process.stdout,raw);}}
 }
 module.exports={run,pagePosts,queryParts,safeUrl,renderPage,fit};

@@ -1,0 +1,5 @@
+const test=require('node:test');const assert=require('node:assert/strict');
+const ui=require('../src/ui/terminal');const v=require('../src/management/visual');
+test('terminal restoration resets raw mode and shows cursor',()=>{const input={isTTY:true,isRaw:true,setRawMode(x){this.isRaw=x;}};let output='';ui.restoreTerminal(input,{isTTY:true,write(s){output+=s;}});assert.equal(input.isRaw,false);assert.equal(output,'\x1b[0m\x1b[?25h');});
+test('noninteractive output receives no escape sequences',()=>{ui.restoreTerminal({isTTY:false},{isTTY:false,write(){assert.fail();}});});
+test('failed rows show error and retry data',()=>{const rows=[{title:'first',post_code:'a_1',status:'failed',last_error_code:'BROWSER_TIMEOUT',retry_mode:'automatic',next_retry_at:'2026-12-25T21:22:46Z'},{title:'second',post_code:'a_2',status:'failed',last_error_code:'FILE_NOT_FOUND',retry_mode:'manual'}];const s=v.renderList('failed',{rows,total:2,offset:0,size:10},'',0,100);assert.match(s,/first[^\n]*\n[^\n]*BROWSER_TIMEOUT.*automatic/);assert.match(s,/second[^\n]*\n[^\n]*FILE_NOT_FOUND.*manual/);});
