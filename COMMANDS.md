@@ -1,4 +1,4 @@
-# Command reference — v2.0.0-beta.3
+# Command reference — v2.0.0
 
 Run from the repository root. Examples use fictional post identifiers. See README.md for setup and safety. Commands that change records should be used only on the intended active profile.
 
