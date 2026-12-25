@@ -1,3 +1,4 @@
+const { pruneEmptyStaging } = require('./emptyStaging');
 const { activity } = require("../ui/activity");
 const { diskBufferBytes, requireDiskSpace } = require('../downloader/diskSpace');
 const { reportOutcome } = require('../database/repositories/providerHealth');
@@ -137,6 +138,10 @@ async function runStagingPilot({ config, workerId, locations, signal, quietIdle 
                 }
                 await reportOutcome(db,job,failure);
             });
+        }
+        if (!heartbeat.getError()) {
+            try { await pruneEmptyStaging(staging.root_path, {jobId:job.id, claimToken:job.claim_token}); }
+            catch { console.warn('Empty staging cleanup deferred.'); }
         }
         console.error(`Pilot stopped: ${failure.errorCode}: ${failure.errorMessage} (${staged} file(s) recorded).`);
         return { status: "failed", jobId: job.id, code: failure.errorCode };

@@ -76,7 +76,7 @@ async function resolveCloudfamUrl(sourceUrl, { signal } = {}) {
           waitUntil: "domcontentloaded",
         })
         .then(async response => {
-          if (!response || response.url() !== sourceUrl) return;
+          if (!response) return;
           const status = response.status();
           const text = status === 200 ? await page.locator('body').innerText({ timeout: 3000 }) : '';
           const failure = unavailablePage(status, text);

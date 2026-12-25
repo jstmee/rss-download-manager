@@ -1,10 +1,10 @@
 // Caller holds the job lock before taking the host lock. Never lock jobs from here.
-const temporary = new Set(['NETWORK_ERROR','SERVER_ERROR','REQUEST_TIMEOUT','BROWSER_TIMEOUT','BROWSER_RESOLUTION_FAILED','UNKNOWN_ERROR','PILOT_DOWNLOAD_FAILED','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ENETUNREACH','ENETDOWN','EHOSTUNREACH','EHOSTDOWN','EPIPE','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT']);
+const temporary = new Set(['NETWORK_ERROR','SERVER_ERROR','REQUEST_TIMEOUT','ECONNRESET','ECONNREFUSED','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','ENETUNREACH','ENETDOWN','EHOSTUNREACH','EHOSTDOWN','EPIPE','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT']);
 const immediate = new Set(['BROWSER_START_FAILED','UNSAFE_DOWNLOAD_DESTINATION','AUTHENTICATION_REQUIRED']);
 function decide(state, failure, trial) {
     if (!failure) return {state:'closed', failures:0, cooldown:300, delay:0, reason:null};
     const code = failure.errorCode;
-    if (['FILE_GONE','FILE_NOT_FOUND'].includes(code)) return trial ? {state:'closed', failures:0, cooldown:300, delay:0, reason:null} : null;
+    if (['FILE_GONE','FILE_NOT_FOUND','BROWSER_TIMEOUT','BROWSER_RESOLUTION_FAILED','UNKNOWN_ERROR','PILOT_DOWNLOAD_FAILED'].includes(code)) return trial ? {state:'closed', failures:0, cooldown:300, delay:0, reason:null} : null;
     if (immediate.has(code)) return {state:'paused', failures:state.circuit_failures, cooldown:state.circuit_cooldown, delay:0, reason:code};
     const qualifies = temporary.has(code) || code==='RATE_LIMITED';
     if (!qualifies && !trial) return null;

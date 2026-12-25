@@ -1,3 +1,4 @@
+const {pruneEmptyStaging}=require('../worker/emptyStaging');
 const {loadWorkerConfig}=require('../worker/config');
 const {cleanupCompletedJob}=require('../worker/stagingCleanup');
 const path=require('node:path');
@@ -14,7 +15,8 @@ async function run(args,pool){
         if(rows.some(r=>r.availability_status!=='online')) throw Error('Storage is not online');
         const preview=args.length===0;
         const result=await cleanupCompletedJob(null,rows,undefined,preview);
-        return {preview,...result,note:preview?'No files deleted. Metadata alongside existing archives is not counted until archive removal.':'Only verified committed staging copies and matching metadata cleaned.'};
+        const emptyDirectories=await pruneEmptyStaging(config.stagingDirectory,{preview});
+        return {preview,...result,emptyDirectories,note:preview?'No files deleted. Metadata alongside existing archives is not counted until archive removal.':'Only verified committed staging copies and matching metadata cleaned.'};
     } finally {client.release(true);}
 }
 module.exports={run};
