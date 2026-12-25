@@ -1,6 +1,6 @@
 {
   "name": "rss-download-manager",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "description": "PostgreSQL RSS monitoring and download management system",
   "main": "index.js",
   "scripts": {
